@@ -5918,6 +5918,11 @@ function renderCategoryStoreOp(d){
     const st = byCode[r[1]]; if (!st) return;
     agg[st.site_code].q += r[4]; agg[st.site_code].v += r[5];
   });
+  // Repair Contract: Qty & Value dihitung dengan cara yang sama seperti tabel "Pencapaian Repair Contract - by Store"
+  // (rcQty / rcVal: RC bernilai 0 yang dikecualikan tidak dihitung, ikut pengaturan take out borongan).
+  if (cat==='Repair Contract'){
+    stores.forEach(function(st){ const a0 = (d.catAchvByStore||{})[st.site_code]; agg[st.site_code].q = a0 ? (a0.rcQty||0) : 0; agg[st.site_code].v = a0 ? (a0.rcVal||0) : 0; });
+  }
   const factor = (isProjectionMode() && d.distinctDays>0) ? d.dim/d.distinctDays : 1;
   const editing = canEditTargets();
   const kind = mode==='acc' ? 'acc' : 'rc';
@@ -5934,7 +5939,7 @@ function renderCategoryStoreOp(d){
     const nEro = eroSrc.length; // target ERO = target toko dibagi jumlah sales di toko tsb
     const eroT = nEro>0 ? pp.target/nEro : 0;
     const eros = eroSrc.map(function(x){
-      const v = x.cat[cat]||0, q = x.catQty[cat]||0;
+      const v = cat==='Repair Contract' ? (x.rcVal||0) : (x.cat[cat]||0), q = cat==='Repair Contract' ? (x.rcQty||0) : (x.catQty[cat]||0); // RC: sama dengan tabel by Store (rcVal / rcQty)
       const ev = periodPct(0, v, d).compareValue;
       return {name:x.name, q:q, v:v, eq:Math.round(q*factor), ev:ev, t:eroT, gap:v-eroT, pct:eroT>0 ? ev/eroT*100 : null, a:x};
     }).sort(function(x,y){ return y.v-x.v; });
