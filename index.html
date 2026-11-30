@@ -2713,7 +2713,7 @@ function catSimModeBtns(cat){
   return '<button class="pv-btn'+(v?'':' on')+'" onclick="setCatSimMode(\'ar\')">\uD83D\uDEE1\uFE0F Target by AR</button><button class="pv-btn'+(v?' on':'')+'" onclick="setCatSimMode(\'val\')">SOB</button>';
 }
 
-// Simulasi SOB Accessories: SOB = Value Accessories / Value Device. Menghitung Value Accessories tambahan dari MTD agar SOB mencapai target %.
+// Simulasi SOB Accessories: SOB = Value Accessories / Value semua kategori. Menghitung Value Accessories tambahan dari MTD agar SOB mencapai target %.
 function setAccSobTarget(v){ const n = parseFloat(String(v).replace(',','.')); if (isFinite(n) && n>=0 && n<=1000) state.accSobTarget = n; render(); }
 function accSimHtml(d, storeRows){
   const T = (state.accSobTarget===undefined||state.accSobTarget===null) ? 6 : state.accSobTarget, f = T/100;
@@ -2722,14 +2722,16 @@ function accSimHtml(d, storeRows){
   let allQ = 0, allV = 0;
   const rows = (storeRows||[]).map(function(r){
     const a = achv[r.achvKey]; if (!a) return null;
-    const dv = a.deviceVal||0, cv = a.accValAll||0, cq = a.accQty10k||0;
+    const dv = a.allVal||0, cv = a.accValAll||0, cq = a.accQty10k||0; // dv = value semua kategori
     allQ += cq; allV += cv;
     return {name:r.name, dv:dv, cq:cq, cv:cv};
   }).filter(function(r){ return r && (r.dv>0 || r.cv>0); });
   const avgAll = allQ>0 ? allV/allQ : 0;
   rows.forEach(function(r){
     const avg = r.cq>0 ? r.cv/r.cq : avgAll;
-    r.needV = f*r.dv;
+    // SOB = Acc / Semua. Menambah Acc juga menambah penyebut: V/(Lain+V) = f  ->  V = f*Lain/(1-f), Lain = value kategori selain Accessories.
+    const fe = Math.min(f, 0.99);
+    r.needV = r.dv>0 ? fe*Math.max(r.dv - r.cv, 0)/(1-fe) : 0;
     r.addV = r.dv>0 ? Math.max(0, r.needV - r.cv) : 0;
     r.addQ = (r.addV>0 && avg>0) ? Math.ceil(r.addV/avg - 1e-9) : 0;
   });
@@ -2741,7 +2743,7 @@ function accSimHtml(d, storeRows){
   const tot = sum(rows);
   const st = 'background:#1f2f5f;color:#fff;', sim = 'background:#7a5a00;color:#fff;';
   function cells(o){
-    const sob = o.dv>0 ? o.cv/o.dv*100 : null, sob2 = o.dv>0 ? (o.cv+o.addV)/o.dv*100 : null;
+    const sob = o.dv>0 ? o.cv/o.dv*100 : null, sob2 = o.dv>0 ? (o.cv+o.addV)/(o.dv+o.addV)*100 : null;
     const ok = o.dv>0 && o.addV<=0;
     return '<td>'+num(o.dv)+'</td><td>'+num(o.cq)+'</td><td>'+num(o.cv)+'</td>'
       +sobStdTd(sob,'acc')
@@ -2757,7 +2759,7 @@ function accSimHtml(d, storeRows){
       +'<div style="font-size:10px;color:var(--muted);">'+sub+'</div></div>';
   }
   const grp = racingGroupByArea(rows, function(r){ return r.name; });
-  const head = '<thead><tr><th rowspan="2" style="min-width:210px;text-align:left;">'+(grp?'TSH / Store':'Store')+'</th><th rowspan="2" style="'+st+'">Value<br>Device</th><th colspan="2" style="'+st+'">Accessories MTD</th><th rowspan="2" style="'+st+'">SOB<br>sekarang</th>'
+  const head = '<thead><tr><th rowspan="2" style="min-width:210px;text-align:left;">'+(grp?'TSH / Store':'Store')+'</th><th rowspan="2" style="'+st+'">Value<br>Semua Kategori</th><th colspan="2" style="'+st+'">Accessories MTD</th><th rowspan="2" style="'+st+'">SOB<br>sekarang</th>'
     +'<th colspan="4" style="'+sim+'">SIMULASI SOB '+pf(T)+'%</th></tr>'
     +'<tr><th style="'+st+'">Qty</th><th style="'+st+'">Value</th>'
     +'<th style="'+sim+'">Value Acc<br>dibutuhkan</th><th style="'+sim+'">Tambah<br>Qty</th><th style="'+sim+'">Tambah Value<br>(Rp)</th><th style="'+sim+'">Hasil<br>SOB</th></tr></thead>';
@@ -2777,12 +2779,12 @@ function accSimHtml(d, storeRows){
     +catSimModeBtns()
     +'<label style="font-size:11px;">Target SOB <input type="number" min="0" max="1000" step="0.5" value="'+T+'" style="width:64px;" onchange="setAccSobTarget(this.value)" onkeydown="if(event.key===\'Enter\')setAccSobTarget(this.value)"> %</label></div>'
     +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin:0 0 8px;">'
-    +kpi('SOB sekarang', sobNow===null?'-':fmtPct(sobNow), 'Rp '+num(tot.cv)+' Accessories / Rp '+num(tot.dv)+' Device')
-    +kpi('Value Acc dibutuhkan SOB '+pf(T)+'%', 'Rp '+num(tot.needV), 'dari Value Device Rp '+num(tot.dv))
+    +kpi('SOB sekarang', sobNow===null?'-':fmtPct(sobNow), 'Rp '+num(tot.cv)+' Accessories / Rp '+num(tot.dv)+' semua kategori')
+    +kpi('Value Acc dibutuhkan SOB '+pf(T)+'%', 'Rp '+num(tot.needV), 'dari value semua kategori Rp '+num(tot.dv))
     +kpi('Kekurangan (tiap toko)', 'Rp '+num(tot.addV), '\u2248 '+num(tot.addQ)+' qty Accessories', true)
     +'</div>'
     +'<div class="pivot-wrap"><table class="pivot-tbl pv-hp">'+head+'<tbody>'+body+'</tbody><tfoot><tr class="pv-total"><td style="text-align:left;font-weight:800;">GRAND TOTAL</td>'+cells(tot)+'</tr></tfoot></table></div>'
-    +'<div class="cat-hint x-note" style="margin-top:4px;">SOB = Value Accessories (semua transaksi) &divide; Value Device. <b>Value Acc dibutuhkan</b> = Target SOB &times; Value Device toko. <b>Tambah Value</b> = Value dibutuhkan &minus; Value Accessories MTD (toko yang sudah mencapai target = 0). <b>Tambah Qty</b> = Tambah Value &divide; rata-rata harga Accessories toko itu (dibulatkan ke atas; toko tanpa penjualan memakai rata-rata semua toko). <b>Hasil SOB</b> = (Value MTD + Tambah Value) &divide; Value Device. Data dikelompokkan per TSH (baris berwarna = subtotal TSH).</div></div>';
+    +'<div class="cat-hint x-note" style="margin-top:4px;">SOB = Value Accessories (semua transaksi) &divide; Value semua kategori. <b>Value Acc dibutuhkan</b> = Target SOB &times; Value kategori selain Accessories &divide; (1 &minus; Target SOB), karena menambah Accessories juga menambah total value. <b>Tambah Value</b> = Value dibutuhkan &minus; Value Accessories MTD (toko yang sudah mencapai target = 0). <b>Tambah Qty</b> = Tambah Value &divide; rata-rata harga Accessories toko itu (dibulatkan ke atas; toko tanpa penjualan memakai rata-rata semua toko). <b>Hasil SOB</b> = (Value MTD + Tambah Value) &divide; (Value semua kategori + Tambah Value). Data dikelompokkan per TSH (baris berwarna = subtotal TSH).</div></div>';
 }
 function toggleCatSimStore(k){ state.catSimStore = (state.catSimStore===k) ? null : k; render(); }
 function toggleCatSim(){ state.catSimStore = null; state.catSimOn = !state.catSimOn; if (state.catSimOn) state.catSimMode = (state.catDetailKey==='Operator') ? 'val' : 'ar'; render(); }
@@ -4261,7 +4263,7 @@ function renderSalesAchievementCard(d){
     return '<td'+(bg?' style="background:'+bg+';"':'')+'><div style="color:'+color+';font-weight:800;">'+pctTxt+'</div>'
       +'<div style="font-size:'+fz(11)+';color:var(--muted);margin-top:2px;">'+ratioTxt+'</div></td>';
   }
-  // Sel dua baris untuk SOB: persentase (value kategori / value Device) di atas, nilai Rp kategori di bawah sebagai konteks.
+  // Sel dua baris untuk SOB: persentase (SOB Aksesoris = value Accessories / value semua kategori; kategori lain / value Device) di atas, nilai Rp kategori di bawah sebagai konteks.
   function sobCell(pct, valNum, bg, kind){
     // SOB ACC / SOB BOLTECH: tampilan sama dengan kolom SOB di slide Pencapaian Accessories - by Store
     // (angka % tebal berwarna + latar tipis; Aksesoris >=6% hijau, Boltech >=50% hijau / >=20% kuning / <20% merah).
@@ -4618,7 +4620,7 @@ function renderSalesAchievementCard(d){
       const hint = (spgPivot||compact) ? '' : '<div class="ero-hint">Tiap kolom kategori: <b>Rp</b> di baris atas, <b>pcs</b> di baris bawah &middot; klik judul kolom untuk mengurutkan</div>';
       return hint+'<div class="achv-table-wrap salesAchvTableWrap'+(compact?' spg-compact':'')+(spgPivot?' spg-pivot':' ero-tidy-wrap')+'"'+(spgPivot?'':' style="--ep-y:'+(Math.round(6*achvZoom*10)/10)+'px;--ep-x:'+(Math.round(4.5*achvZoom*10)/10)+'px;--ep-k:'+achvZoom+'"')+'><table'+(spgPivot?' class="pivot-tbl"':'')+' style="font-size:'+fz(11.5)+';"><thead>'+head+'</thead><tbody>'+rows+'</tbody><tfoot>'+foot+'</tfoot></table></div>';
     }
-    const noteHtml = '<div class="empty-note x-note">Menampilkan omzet (Rp) dan qty (pcs) per kategori tiap sales (belum ada target individual per sales di file Master Data). Kolom <b>Target</b> di sebelah tiap MTD: target ERO = target toko dari Master Data dibagi rata ke ERO yang bertransaksi di toko itu (Handphone = target brand toko; Accessories, CE &amp; Laptop = Target Rofo kategori; Repair Contract = Target Racing Boltech, atau Target Rofo bila kosong; Indosat / XL / Telkomsel = Target Racing Operator; Total = target All Bisnis toko). Vidio Lite belum punya target. AR Aksesoris = Qty Accessories (hanya transaksi dengan value &gt; Rp10.000) &divide; Qty Device. Boltech = Qty Repair Contract (semua transaksi) &divide; (Qty Device + Qty CE). SOB Aksesoris = value Accessories (semua transaksi) &divide; value Device (hijau &ge;6% = target tercapai, merah &lt;6%). SOB Boltech = value Repair Contract &divide; value Device. Baris paling bawah adalah pencapaian gabungan seluruh sales (toko keseluruhan, mengikuti filter toko yang aktif).</div>';
+    const noteHtml = '<div class="empty-note x-note">Menampilkan omzet (Rp) dan qty (pcs) per kategori tiap sales (belum ada target individual per sales di file Master Data). Kolom <b>Target</b> di sebelah tiap MTD: target ERO = target toko dari Master Data dibagi rata ke ERO yang bertransaksi di toko itu (Handphone = target brand toko; Accessories, CE &amp; Laptop = Target Rofo kategori; Repair Contract = Target Racing Boltech, atau Target Rofo bila kosong; Indosat / XL / Telkomsel = Target Racing Operator; Total = target All Bisnis toko). Vidio Lite belum punya target. AR Aksesoris = Qty Accessories (hanya transaksi dengan value &gt; Rp10.000) &divide; Qty Device. Boltech = Qty Repair Contract (semua transaksi) &divide; (Qty Device + Qty CE). SOB Aksesoris = value Accessories (semua transaksi) &divide; value semua kategori (hijau &ge;6% = target tercapai, merah &lt;6%). SOB Boltech = value Repair Contract &divide; value Device. Baris paling bawah adalah pencapaian gabungan seluruh sales (toko keseluruhan, mengikuti filter toko yang aktif).</div>';
     if (state.salesAchvView==='store' && !state.salesStoreFilter){
       body = d.salesAchvByStore.map(function(g){
         return '<div class="spg-store-block"><div class="spg-store-head pv"><span>🏬 '+escapeHtml(g.store)+'</span>'
@@ -4723,9 +4725,10 @@ function computeDerived(){
     records.forEach(r=>{
       const name = r[6];
       if (!name) return; // lewati baris tanpa nama sales
-      if (!bySalesCatMap[name]) bySalesCatMap[name] = {name, types:{}, total:0, totalQty:0, cat:{}, catQty:{}, opBrand:{}, opBrandQty:{}, vidioVal:0, vidioQty:0, vidioLiteVal:0, vidioLiteQty:0, vidioLiteValP:0, opP:0, opQ3:0, opBrandP:{}, vidioValP:0, deviceVal:0, accVal10k:0, accValAll:0, medQty:0, medVal:0, rcVal:0, deviceQty:0, ceQty:0, accQty10k:0, rcQty:0};
+      if (!bySalesCatMap[name]) bySalesCatMap[name] = {name, types:{}, total:0, totalQty:0, cat:{}, catQty:{}, opBrand:{}, opBrandQty:{}, vidioVal:0, vidioQty:0, vidioLiteVal:0, vidioLiteQty:0, vidioLiteValP:0, opP:0, opQ3:0, opBrandP:{}, vidioValP:0, deviceVal:0, accVal10k:0, allVal:0, accValAll:0, medQty:0, medVal:0, rcVal:0, deviceQty:0, ceQty:0, accQty10k:0, rcQty:0};
       const m = bySalesCatMap[name];
       m.total += r[5];
+      m.allVal += r[5]; // value semua kategori (penyebut SOB Aksesoris)
       m.totalQty += r[4];
       m.cat[r[2]] = (m.cat[r[2]]||0) + r[5];
       m.catQty[r[2]] = (m.catQty[r[2]]||0) + r[4];
@@ -4762,20 +4765,20 @@ function computeDerived(){
     // - AR Aksesoris = Qty Accessories (hanya baris dengan value > Rp10.000) / Qty Device
     // - Boltech = Qty Repair Contract (semua baris, tanpa filter value) / (Qty Device + Qty CE)
     // SOB (Share of Business) per sales, dihitung dari value (semua transaksi, tanpa filter Rp10.000):
-    // - SOB Aksesoris = value Accessories / value Device
+    // - SOB Aksesoris = value Accessories / value semua kategori
     // - SOB Repair Contract = value Repair Contract / value Device
     Object.values(bySalesCatMap).forEach(x=>{
       x.arAccDenom = x.deviceQty + x.ceQty;
       x.arAcc = x.deviceQty>0 ? (x.accQty10k/x.deviceQty)*100 : null;
       x.arAccDev = x.deviceQty>0 ? (x.accQty10k/x.deviceQty)*100 : null; // khusus slide PENCAPAIAN BY KATEGORI (Accessories): Qty Accessories / Qty Device saja (tanpa CE)
       x.arRC = x.arAccDenom>0 ? (x.rcQty/x.arAccDenom)*100 : null; // AR Repair Contract = Qty RC / (Qty Device + Qty CE)
-      x.sobAcc = x.deviceVal>0 ? (x.accValAll/x.deviceVal)*100 : null;
+      x.sobAcc = x.allVal>0 ? (x.accValAll/x.allVal)*100 : null;
       x.sobRC = x.deviceVal>0 ? (x.rcVal/x.deviceVal)*100 : null;
     });
     const rows = Object.values(bySalesCatMap).sort((a,b)=>b.total-a.total);
 
     // Total keseluruhan (semua sales digabung) untuk baris footer AR/SOB.
-    const totals = {total:0, totalQty:0, cat:{}, catQty:{}, opBrand:{}, opBrandQty:{}, vidioVal:0, vidioQty:0, vidioLiteVal:0, vidioLiteQty:0, vidioLiteValP:0, opP:0, opQ3:0, opBrandP:{}, vidioValP:0, deviceVal:0, accValAll:0, medQty:0, medVal:0, rcVal:0, deviceQty:0, ceQty:0, accQty10k:0, rcQty:0};
+    const totals = {total:0, totalQty:0, cat:{}, catQty:{}, opBrand:{}, opBrandQty:{}, vidioVal:0, vidioQty:0, vidioLiteVal:0, vidioLiteQty:0, vidioLiteValP:0, opP:0, opQ3:0, opBrandP:{}, vidioValP:0, deviceVal:0, allVal:0, accValAll:0, medQty:0, medVal:0, rcVal:0, deviceQty:0, ceQty:0, accQty10k:0, rcQty:0};
     rows.forEach(x=>{
       totals.total += x.total;
       totals.totalQty += x.totalQty;
@@ -4788,7 +4791,7 @@ function computeDerived(){
       totals.vidioVal += x.vidioVal; totals.vidioQty += x.vidioQty;
       totals.vidioLiteVal += x.vidioLiteVal; totals.vidioLiteQty += x.vidioLiteQty; totals.vidioLiteValP += x.vidioLiteValP;
       totals.deviceVal += x.deviceVal;
-      totals.accValAll += x.accValAll;
+      totals.accValAll += x.accValAll; totals.allVal += (x.allVal||0);
       totals.medQty += x.medQty;
       totals.medVal += x.medVal;
       totals.rcVal += x.rcVal;
@@ -4807,7 +4810,7 @@ function computeDerived(){
     totals.arAcc = totals.deviceQty>0 ? (totals.accQty10k/totals.deviceQty)*100 : null;
     totals.arAccDev = totals.deviceQty>0 ? (totals.accQty10k/totals.deviceQty)*100 : null; // khusus slide PENCAPAIAN BY KATEGORI (Accessories)
     totals.arRC = totals.arAccDenom>0 ? (totals.rcQty/totals.arAccDenom)*100 : null;
-    totals.sobAcc = totals.deviceVal>0 ? (totals.accValAll/totals.deviceVal)*100 : null;
+    totals.sobAcc = totals.allVal>0 ? (totals.accValAll/totals.allVal)*100 : null;
     totals.sobRC = totals.deviceVal>0 ? (totals.rcVal/totals.deviceVal)*100 : null;
     return {rows, totals};
   }
@@ -5600,12 +5603,12 @@ function renderCategoryDetailStore(d){
     }
     // Total AR & SOB per TSH/Area: jumlahkan komponen semua toko dalam area, lalu hitung ulang rasionya.
     function aggAchv(list){
-      const o = {deviceQty:0, deviceVal:0, ceQty:0, accQty10k:0, accValAll:0, rcQty:0, rcVal:0, arAccDenom:0, opP:0, opQ3:0}; let any = false;
+      const o = {deviceQty:0, deviceVal:0, ceQty:0, accQty10k:0, allVal:0, accValAll:0, rcQty:0, rcVal:0, arAccDenom:0, opP:0, opQ3:0}; let any = false;
       list.forEach(function(r){ const a = achvMapNew[r.achvKey]; if (!a) return; any = true; Object.keys(o).forEach(function(k){ o[k] += (a[k]||0); }); });
       if (!any) return null;
       o.arAccDev = o.deviceQty>0 ? o.accQty10k/o.deviceQty*100 : null;
       o.arRC = o.arAccDenom>0 ? o.rcQty/o.arAccDenom*100 : null;
-      o.sobAcc = o.deviceVal>0 ? o.accValAll/o.deviceVal*100 : null;
+      o.sobAcc = o.allVal>0 ? o.accValAll/o.allVal*100 : null;
       o.sobRC = o.deviceVal>0 ? o.rcVal/o.deviceVal*100 : null;
       return o;
     }
@@ -5741,10 +5744,10 @@ function renderCategoryDetailStore(d){
         list.forEach(function(e){ Object.keys(q).forEach(function(k){ q[k] += (e.raw[k]||0); }); });
         return pivPv(q);
       }
-      const o = {deviceQty:0, deviceVal:0, accQty10k:0, accValAll:0, medQty:0, medVal:0};
+      const o = {deviceQty:0, deviceVal:0, accQty10k:0, allVal:0, accValAll:0, medQty:0, medVal:0};
       list.forEach(function(e){ Object.keys(o).forEach(function(k){ o[k] += (e.raw[k]||0); }); });
       o.arAccDev = o.deviceQty>0 ? o.accQty10k/o.deviceQty*100 : null;
-      o.sobAcc = o.deviceVal>0 ? o.accValAll/o.deviceVal*100 : null;
+      o.sobAcc = o.allVal>0 ? o.accValAll/o.allVal*100 : null;
       return pivPv(o);
     }
     let body = '';
@@ -5796,7 +5799,7 @@ function renderCategoryDetailStore(d){
   }
   const achvMapNew = d.catAchvByStore || {};
   const arNote = cat==='Accessories'
-    ? ' AR Aksesoris = Qty Accessories (hanya transaksi bernilai &gt; Rp10.000) &divide; Qty Device. SOB Aksesoris = value Accessories (semua transaksi) &divide; value Device (hijau &ge;6% = target tercapai, merah &lt;6%). Warna AR Aksesoris: hijau &ge;150%, kuning &ge;100%, merah &lt;100%. Tampilan by Store: kolom Qty &amp; Value Device saja; Medpoin = tipe aksesoris Medpoin (value dari total_nett_amount_with_tax).'
+    ? ' AR Aksesoris = Qty Accessories (hanya transaksi bernilai &gt; Rp10.000) &divide; Qty Device. SOB Aksesoris = value Accessories (semua transaksi) &divide; value semua kategori (hijau &ge;6% = target tercapai, merah &lt;6%). Warna AR Aksesoris: hijau &ge;150%, kuning &ge;100%, merah &lt;100%. Tampilan by Store: kolom Qty &amp; Value Device saja; Medpoin = tipe aksesoris Medpoin (value dari total_nett_amount_with_tax).'
     : (cat==='Operator' ? ' Tampilan by Store Operator: Ar = Qty Operator &divide; Qty Device, SoB = Value Operator &divide; Value Device (Operator = hanya Indosat, XL, Telkomsel; Value Operator = kolom price). Warna Ar: hijau &ge;25%, kuning &ge;20%, merah &lt;20% (sama dengan Repair Contract). Warna SoB: hijau &ge;50%, kuning &ge;20%, merah &lt;20%.'
     : cat==='Repair Contract' ? ' AR Boltech = Qty Repair Contract (semua transaksi) &divide; (Qty Device + Qty CE). Warna AR Boltech: hijau &ge;25%, kuning &ge;20%, merah &lt;20%.'+(state.catRcTakeOut?' <b>Take out borongan aktif:</b> unit Device dan CE pada invoice yang berisi 3 unit Device (handphone) ke atas dikeluarkan dari penyebut AR/SoB. Repair Contract pada invoice tsb tetap dihitung.':'') : '');
   const subTop = (cat==='Accessories' && state.catStoreSub==='top');
@@ -5897,7 +5900,7 @@ function arBg(kind, pct){
   return st==='green' ? 'rgba(74,222,156,.16)' : st==='yellow' ? 'rgba(255,194,77,.18)' : st==='red' ? 'rgba(255,122,92,.16)' : '';
 }
 // Rumus mengikuti slide Pencapaian per Sales: Boltech AR = Qty RC / Qty Device, SoB = Value RC / Value Device;
-// Aksesoris AR = Qty Acc (value > Rp10.000) / Qty Device, SoB = Value Acc / Value Device.
+// Aksesoris AR = Qty Acc (value > Rp10.000) / Qty Device, SoB = Value Acc / Value semua kategori.
 // Tampilan awal Accessories & Repair Contract: tabel per Store bergaya popup Operator (header berwarna, Target |
 // MTD | Estimasi | GAP | % berskala warna, Grand Total) + kolom AR/SOB. Klik nama toko = buka baris ERO di bawah toko itu.
 function renderCategoryStoreOp(d){
@@ -6009,7 +6012,7 @@ function renderCategoryStoreOp(d){
     +(state.locked ? '' : '<button class="pv-btn'+(state.editing?' on':'')+'" onclick="toggleEditing()">'+(state.editing?'✓ Selesai Isi Target':'✎ Isi Target per Toko')+'</button>')
     +'</div>';
   const note = 'MTD = aktual pada rentang tanggal terpilih. '+lbl+' = '+(isProjectionMode()?'proyeksi akhir bulan (aktual &divide; hari berjalan &times; jumlah hari bulan)':'sama dengan MTD')+'. GAP = MTD Value &minus; Target; % = '+lbl+' Value &divide; Target. Target toko = isian manual (✎ Isi Target per Toko) atau perkiraan proporsional (target toko &times; porsi target kategori). '
-    +(mode==='acc' ? 'AR Aksesoris = Qty Accessories (transaksi &gt; Rp10.000) &divide; Qty Device; SOB = Value Accessories &divide; Value Device.' : 'AR Boltech = Qty Repair Contract &divide; (Qty Device + Qty CE).')
+    +(mode==='acc' ? 'AR Aksesoris = Qty Accessories (transaksi &gt; Rp10.000) &divide; Qty Device; SOB = Value Accessories &divide; Value semua kategori.' : 'AR Boltech = Qty Repair Contract &divide; (Qty Device + Qty CE).')
     +' Target ERO = target toko &divide; jumlah sales di toko tsb (dibagi rata). Warna % memakai skala merah &ndash; kuning &ndash; hijau.';
   return '<div class="cat-overlay" onclick="if(event.target===this)closeCatPivot()">'
     +'<div class="cat-detail" style="max-width:min(1100px,98vw);">'
@@ -9200,7 +9203,7 @@ const PAY_GROUPS = [
 const PAY_G = {}; PAY_GROUPS.forEach(function(g){ PAY_G[g.k] = g; });
 const payS = {
   raw: (typeof BAKED_PAY!=='undefined' && BAKED_PAY && BAKED_PAY.rows) ? BAKED_PAY : null,
-  view:'sum', mode:'pct', store:'', q:'', from:'', to:'', noOther:false, sort:null, prep:null, memo:null
+  view:'sum', brandCat:'', mode:'pct', store:'', q:'', from:'', to:'', noOther:false, sort:null, prep:null, memo:null
 };
 function payNK(s){ return String(s==null?'':s).toUpperCase().replace(/\s+/g,' ').trim(); }
 function payN(o){ return Object.keys(o).length; }
@@ -9599,13 +9602,15 @@ function payInvIndex(){
     const sk = payNK(canonStoreName(r[1])), id = sk+'\u0001'+ik[0];
     let o = objs[id];
     if (!o){
-      o = objs[id] = {items:[], tw:0, te:0, d:r[0], raw:String(r[11]).trim()};
+      o = objs[id] = {items:[], tw:0, te:0, d:r[0], raw:String(r[11]).trim(), br:{}, bc:{}};
       ik.forEach(function(k){ map[sk+'\u0001'+k] = o; if (k.charAt(0)!=='#') gmap[k] = o; });
       (byStore[sk] || (byStore[sk] = [])).push({o:o, keys:ik});
       (byDay[sk+'\u0001'+r[0]] || (byDay[sk+'\u0001'+r[0]] = [])).push(o);
     }
     o.items.push({item:String(r[7]==null?'':r[7]).trim(), q:Number(r[4])||0, v:Number(r[5])||0, c:r[2]});
     o.tw += Number(r[8])||0; o.te += Number(r[5])||0;
+    const bk = normalizeBrandKey(r[3]) || 'TANPA BRAND'; o.br[bk] = (o.br[bk]||0) + (Number(r[5])||0);
+    const ck = String(r[2]==null?'':r[2]).trim() || 'Lainnya'; const cm = o.bc[ck] || (o.bc[ck] = {}); cm[bk] = (cm[bk]||0) + (Number(r[5])||0);
   });
   return payS.invIdx = {src:f.records, n:f.records.length, map:map, gmap:gmap, byStore:byStore, byDay:byDay};
 }
@@ -9845,6 +9850,120 @@ function payViewMeth(A){
     +'<div class="pay-note">💡 Klik baris tipe pembayaran (Kartu Kredit, Financing, Trade-In, dst.) untuk membuka rincian metodenya. Kode toko di depan nama issuer digabung otomatis.</div>';
 }
 
+/* Tab By Brand: payment per brand. Data payment tidak punya brand, jadi tiap nota payment dicocokkan ke invoice Master Data
+   (payInvFind), lalu nilai payment nota dibagi ke brand sesuai proporsi value barang di nota itu (ESTIMASI).
+   Nota yang tidak ketemu di Master Data masuk baris "TANPA BRAND (nota tidak cocok)". */
+const PAY_NOBR = 'TANPA BRAND (nota tidak cocok)';
+function payBrandToggle(enc){ payS.brandOpen = payS.brandOpen || {}; const k = decodeURIComponent(enc); payS.brandOpen[k] = !payS.brandOpen[k]; render(); }
+function payBrandCalc(rows){
+  const IX = payInvIndex(), P = payPrep();
+  if (payS.brMemo && payS.brMemo.rows===rows && payS.brMemo.ix===IX) return payS.brMemo.res;
+  const pt = {}, hitC = {};
+  rows.forEach(function(r){ pt[r.code+'|'+r.o] = (pt[r.code+'|'+r.o]||0) + r.a; });
+  const R = {}, tot = {v:0, vm:0, o:{}, om:{}, fz:0};
+  // R[kategori] = {v, o, g, B:{brand:{...}}}; R[''] = semua kategori
+  const add = function(ck, bk, r, amt){
+    const c = R[ck] || (R[ck] = {v:0, o:{}, g:{}, B:{}});
+    c.v += amt; c.o[r.o] = 1;
+    const cg = c.g[r.g] || (c.g[r.g] = {v:0, o:{}}); cg.v += amt; cg.o[r.o] = 1;
+    const b = c.B[bk] || (c.B[bk] = {bk:bk, v:0, o:{}, g:{}, st:{}});
+    b.v += amt; b.o[r.o] = 1;
+    const g = b.g[r.g] || (b.g[r.g] = {v:0, o:{}}); g.v += amt; g.o[r.o] = 1;
+    const st = b.st[r.nm] || (b.st[r.nm] = {nm:r.nm, v:0, o:{}, g:{}});
+    st.v += amt; st.o[r.o] = 1;
+    const sg = st.g[r.g] || (st.g[r.g] = {v:0, o:{}}); sg.v += amt; sg.o[r.o] = 1;
+  };
+  rows.forEach(function(r){
+    const key = r.code+'|'+r.o;
+    let hit = hitC[key];
+    if (hit===undefined){
+      hit = null;
+      if (IX){
+        const fn = P.R.sites[r.code] || r.nm;
+        const sks = [payNK(canonStoreName(r.nm)), payNK(canonStoreName(fn))].filter(function(v,i,a){ return a.indexOf(v)===i; });
+        hit = payInvFind(IX, sks, {o:r.o, alt:r.alt, d:r.d, code:r.code}, pt[key]);
+      }
+      hitC[key] = hit;
+    }
+    tot.v += r.a; tot.o[r.o] = 1;
+    // pasangan (kategori, brand) dari barang di nota Master Data + bobot value
+    const pr = [];
+    if (hit && hit.o.bc) Object.keys(hit.o.bc).forEach(function(ck){ Object.keys(hit.o.bc[ck]).forEach(function(bk){ pr.push([ck, bk, Math.max(hit.o.bc[ck][bk], 0)]); }); });
+    if (!pr.length){ add('', PAY_NOBR, r, r.a); return; }
+    tot.vm += r.a; tot.om[r.o] = 1; if (hit.how) tot.fz++;
+    let sw = 0; pr.forEach(function(x){ sw += x[2]; });
+    pr.forEach(function(x){ const amt = sw>0 ? r.a*x[2]/sw : r.a/pr.length; add('', x[1], r, amt); add(x[0], x[1], r, amt); });
+  });
+  const res = {R:R, tot:tot, hasIX:!!IX};
+  payS.brMemo = {rows:rows, ix:IX, res:res};
+  return res;
+}
+function payViewBrand(A, rows){
+  const C = payBrandCalc(rows), tot = C.tot;
+  if (!C.hasIX) return '<div class="pay-note">Master Data belum termuat, jadi payment belum bisa dipecah per brand. Muat Master Data lebih dulu.</div>';
+  const mode = payS.mode==='val' ? 'val' : 'pct';
+  // kategori yang ada, urut sesuai CATEGORY_ORDER
+  const cats = Object.keys(C.R).filter(function(k){ return k!==''; }).sort(function(a,b){
+    const ia = CATEGORY_ORDER.indexOf(a), ib = CATEGORY_ORDER.indexOf(b);
+    return (ia<0?99:ia)-(ib<0?99:ib) || a.localeCompare(b);
+  });
+  let cat = payS.brandCat || '';
+  if (cat && !C.R[cat]) cat = payS.brandCat = '';
+  const D = C.R[cat] || {v:0, o:{}, g:{}, B:{}};
+  const matched = (C.R[''] ? C.R[''].v : 0) - ((C.R['']&&C.R[''].B[PAY_NOBR]) ? C.R[''].B[PAY_NOBR].v : 0);
+  const chip = function(k, label, v, pctv){
+    const on = cat===k;
+    return '<button class="stk-tab'+(on?' on':'')+'" onclick="paySet(\'brandCat\',\''+payEsc(k)+'\')" title="Payment kategori '+payEsc(label)+(k?' (estimasi)':'')+'">'+payEsc(label)+(k ? ' <small style="opacity:.8;">· '+payRp(v)+' · '+pf(pctv)+'%</small>' : '')+'</button>';
+  };
+  const catBar = '<div class="stk-bar" style="flex-wrap:wrap;"><span style="font-size:11px;color:var(--muted);">Kategori</span>'
+    +chip('', 'Semua', 0, 0)
+    +cats.map(function(k){ const v = C.R[k].v; return chip(k, k, v, matched>0 ? v/matched*100 : 0); }).join('')+'</div>';
+  const gs = PAY_GROUPS.filter(function(g){ return D.g[g.k]; });
+  const list = Object.keys(D.B).map(function(k){ return D.B[k]; });
+  if (!list.length) return catBar+'<div class="pay-note">Tidak ada payment untuk kategori ini pada filter yang dipilih.</div>';
+  const gv = function(r,k){ const x = r.g[k]; if (!x) return 0; return mode==='val' ? x.v : (r.v>0 ? x.v/r.v*100 : 0); };
+  const so = payS.sort || {k:'v', dir:-1};
+  list.sort(function(a,b){
+    if (a.bk===PAY_NOBR) return 1; if (b.bk===PAY_NOBR) return -1;
+    if (so.k==='nm') return so.dir*a.bk.localeCompare(b.bk);
+    const kv = so.k==='pct' ? 'v' : so.k;
+    const x = kv==='v' ? a.v : kv==='n' ? payN(a.o) : gv(a,kv), y = kv==='v' ? b.v : kv==='n' ? payN(b.o) : gv(b,kv);
+    return so.dir*(x-y) || a.bk.localeCompare(b.bk);
+  });
+  const cell = function(g, x, pctv, v){
+    if (!v) return '<td style="color:var(--muted-2);">–</td>';
+    return '<td style="background:'+payTint(g.c, Math.min(0.5, pctv/100*0.9))+';">'+(mode==='val' ? payJt(x) : pf(x)+'%')+'</td>';
+  };
+  const gcells = function(o){
+    return gs.map(function(g){ const x = o.g[g.k], v = x?x.v:0; return cell(g, gv(o,g.k), o.v>0 ? v/o.v*100 : 0, v); }).join('');
+  };
+  const cols = [{k:'nm',t:'Brand',l:1},{k:'v',t:'Total (Rp jt)'},{k:'pct',t:'% Total'},{k:'n',t:'Nota'}].concat(gs.map(function(g){ return {k:g.k, t:'<span class="pay-dot" style="background:'+g.c+';"></span>'+payEsc(g.s)}; }));
+  const nBr = list.filter(function(b){ return b.bk!==PAY_NOBR; }).length;
+  const lab = cat || 'SEMUA KATEGORI';
+  const totRow = '<tr class="pay-tot"><td style="text-align:left;">'+payEsc(String(lab).toUpperCase())+' · '+nBr+' BRAND</td><td>'+payJt(D.v)+'</td><td>100%</td><td>'+fmt(payN(D.o))+'</td>'
+    +gs.map(function(g){ const x = D.g[g.k]; return cell(g, mode==='val'?x.v:(D.v>0?x.v/D.v*100:0), D.v>0?x.v/D.v*100:0, x.v); }).join('')+'</tr>';
+  payS.brandOpen = payS.brandOpen || {};
+  let body = '';
+  list.forEach(function(b){
+    const open = !!payS.brandOpen[b.bk], isNo = b.bk===PAY_NOBR;
+    body += '<tr class="pay-click pay-st" onclick="payBrandToggle(\''+encodeURIComponent(b.bk)+'\')" title="Klik untuk '+(open?'tutup':'lihat')+' rincian per toko"'+(isNo?' style="opacity:.8;"':'')+'><td>'+(open?'▾ ':'▸ ')+payEsc(b.bk)+'</td><td>'+payJt(b.v)+'</td><td>'+(D.v>0?pf(b.v/D.v*100)+'%':'–')+'</td><td>'+fmt(payN(b.o))+'</td>'+gcells(b)+'</tr>';
+    if (open){
+      Object.keys(b.st).map(function(k){ return b.st[k]; }).sort(function(a,c){ return c.v-a.v; }).forEach(function(st){
+        body += '<tr class="pay-click" onclick="payPick(\''+encodeURIComponent(st.nm)+'\')" title="Klik untuk membedah payment toko ini"><td style="padding-left:26px;">'+payEsc(String(st.nm).toUpperCase())+'</td><td>'+payJt(st.v)+'</td><td>'+(b.v>0?pf(st.v/b.v*100)+'%':'–')+'</td><td>'+fmt(payN(st.o))+'</td>'+gcells(st)+'</tr>';
+      });
+    }
+  });
+  const cov = tot.v>0 ? tot.vm/tot.v*100 : 0;
+  const kpis = '<div class="stk-kpis">'+payKpi('Payment '+(cat||'Semua Kategori'),'Rp '+payRp(D.v))+payKpi('Brand Terdeteksi',fmt(nBr))
+    +payKpi('Nota Cocok ke Master Data',fmt(payN(tot.om))+' / '+fmt(payN(tot.o)))+payKpi('% Value Cocok',pf(cov)+'%', cov>=90?'#34D399':cov>=70?'#FBBF24':'#F87171')+'</div>';
+  return catBar+kpis+payLegend()
+    +'<div class="stk-scroll"><table class="stk-tbl pay-tbl">'+payTh(cols)+totRow+body+'</table></div>'
+    +'<div class="pay-note">💡 Data payment tidak punya brand maupun kategori, jadi tiap nota dicocokkan ke invoice di Master Data lalu <b>nilai payment nota dibagi ke kategori &amp; brand sesuai proporsi value barang di nota tersebut</b> (<b>estimasi</b>; nota yang isinya satu kategori dan satu brand = akurat). Contoh: nota berisi HP dan casing, payment-nya terbagi ke Device dan Accessories menurut nilai barangnya. '
+    +'Pilih kategori di atas (Device, Accessories, dst) untuk melihat payment per brand pada kategori itu; angka kategori berjumlah sama dengan "Semua". '
+    +(mode==='pct'?'Angka = <b>% komposisi jenis pembayaran tiap brand</b> (baris = 100%). ':'Angka = <b>Rp juta</b> per jenis pembayaran. ')
+    +'Baris <b>'+PAY_NOBR+'</b> (hanya tampil di "Semua") = nota payment yang tidak ditemukan di Master Data'+(tot.fz?' ('+fmt(tot.fz)+' baris dicocokkan secara perkiraan: akhiran no. invoice / tanggal &amp; nilai)':'')+'. Klik baris brand untuk melihat rincian per toko, klik nama toko untuk membedah payment toko itu. Filter Area/Channel/Toko dan rentang tanggal berlaku.</div>';
+}
+
 function renderPaymentCard(d){
   const key = 'payment', P = payPrep();
   const upl = '';
@@ -9858,7 +9977,7 @@ function renderPaymentCard(d){
   const stores = payStoreList();
   if (payS.store && stores.indexOf(payS.store)<0) payS.store = '';
   const rows = payRows(), A = payAgg(rows);
-  const tabs = [['sum','📊 Ringkasan'],['stores','🏬 Per Toko'],['tradein','🔄 Trade In'],['cnp','🛍️ Click&Pickup']].map(function(t){
+  const tabs = [['sum','📊 Ringkasan'],['stores','🏬 Per Toko'],['tradein','🔄 Trade In'],['cnp','🛍️ Click&Pickup'],['brand','🏷️ By Brand']].map(function(t){
     return '<button class="stk-tab'+(payS.view===t[0]?' on':'')+'" onclick="paySet(\'view\',\''+t[0]+'\')">'+t[1]+'</button>';
   }).join('');
   const sel = function(k, opts, v){ return '<select class="stk-in" onchange="paySet(\''+k+'\',this.value)">'+opts.map(function(o){ return '<option value="'+payEsc(o[0])+'"'+(o[0]===v?' selected':'')+'>'+payEsc(o[1])+'</option>'; }).join('')+'</select>'; };
@@ -9867,6 +9986,7 @@ function renderPaymentCard(d){
     +'<span style="font-size:11px;color:var(--muted);">Dari</span>'+dt('from', payS.from||P.min)+'<span style="font-size:11px;color:var(--muted);">Sampai</span>'+dt('to', payS.to||P.max)
     +(state.selectedStore ? '' : sel('store', [['','Semua toko ('+stores.length+')']].concat(stores.map(function(s){ return [s,s]; })), payS.store))
     +(payS.view==='stores' ? sel('mode', [['pct','Tampil: % komposisi'],['val','Tampil: Rp juta'],['nota','Tampil: jumlah nota']], payS.mode) : '')
+    +(payS.view==='brand' ? sel('mode', [['pct','Tampil: % komposisi'],['val','Tampil: Rp juta']], payS.mode==='nota'?'pct':payS.mode) : '')
     +(payS.view==='meth' ? '<input class="stk-in" data-focuskey="payq" value="'+payEsc(payS.q)+'" placeholder="🔎 Cari metode / bank" oninput="payIn(\'q\',this)">' : '')
     +'</div>';
   const scopeBits = [];
@@ -9877,7 +9997,7 @@ function renderPaymentCard(d){
     +(scopeBits.length ? '<span class="pay-chip">🔎 Mengikuti filter dashboard: '+payEsc(scopeBits.join(' · '))+'</span>' : '');
   let main;
   if (!rows.length) main = '<div class="pay-note">Tidak ada transaksi payment pada filter ini.'+(scopeBits.length?' Pastikan kode/nama toko di file payment sama dengan Master Data.':'')+'</div>';
-  else main = payS.view==='stores' ? payViewStores(A) : payS.view==='tradein' ? payViewTradeIn(A, rows) : payS.view==='cnp' ? payViewCnp(A, rows) : payS.view==='meth' ? payViewMeth(A) : payViewSum(A);
+  else main = payS.view==='stores' ? payViewStores(A) : payS.view==='tradein' ? payViewTradeIn(A, rows) : payS.view==='cnp' ? payViewCnp(A, rows) : payS.view==='brand' ? payViewBrand(A, rows) : payS.view==='meth' ? payViewMeth(A) : payViewSum(A);
   const src = '<div class="pay-note">Sumber: <b>'+payEsc(P.R.file||PAY_FILE)+'</b> · '+payEsc(formatDateLabelShort(payS.from||P.min))+' – '+payEsc(formatDateLabelShort(payS.to||P.max))+' · '+fmt(rows.length)+' baris payment. Nota dihitung unik per nomor POS (satu nota bisa dibayar dengan beberapa metode, jadi jumlah nota per jenis bisa lebih besar dari total nota).</div>';
   body = ctl+(chips?'<div class="stk-bar">'+chips+'</div>':'')+main+src;
   return '<div class="card'+(state.collapsed[key]?' collapsed':'')+'">'+sectionTitleWithToggle(key,'💳 PAYMENT ANALYSIS')+collapsibleBody(key,body)+'</div>';
