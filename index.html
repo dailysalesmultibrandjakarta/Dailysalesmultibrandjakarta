@@ -833,6 +833,11 @@ body.theme-soft .cat-detail table.pivot-tbl.pv-hp tbody td,body.theme-soft .cat-
 .stk-tbl th{position:sticky;top:0;background:var(--sub);color:var(--text-mid);font-size:11px;padding:6px 8px;white-space:nowrap;z-index:1;}
 .stk-tbl td{padding:5px 8px;border-top:1px solid var(--border);text-align:right;}
 .stk-tbl td:first-child{text-align:left;}
+/* Komparasi Toko: header 2 baris (nama toko + Stok/DOS) tetap terlihat saat tabel digulir */
+.stk-tbl tr.cmp-h1 th{top:0;height:44px;box-sizing:border-box;white-space:normal;line-height:1.15;z-index:3;}
+.stk-tbl tr.cmp-h2 th{top:44px;height:26px;box-sizing:border-box;z-index:3;box-shadow:0 1px 0 var(--border);}
+.stk-tbl tr.cmp-h1 th.cmp-fix{z-index:5;box-shadow:0 1px 0 var(--border);}
+.stk-tbl td.cmp-name{position:sticky;left:0;background:var(--card);z-index:2;}
 .stk-found{background:var(--sub);border:1px solid var(--border);border-radius:12px;padding:8px 10px;margin:6px 0;}
 .stk-found-h{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:7px;font-size:11.5px;color:var(--muted);}
 .stk-found-h b{color:var(--text-strong);}
@@ -1562,7 +1567,7 @@ let state = {
   weekSel: null, // minggu yang diklik di slide Weekly Revenue: {mon, from, to, prevFrom, prevTo} - null = tidak ada
   dailySelectedDate: null, // tanggal yang sedang dipilih/diklik di chart Daily Sales (null = otomatis pilih hari dgn value terbesar)
   vlInvOpen: false, vlInvFilter: 'all', // tombol 🧾 Invoice Vidio Lite di By ERO Operator
-  vlMode: 'real', // Vidio Lite di slide Operator by Store: 'real' (Qty Vidio Lite / Qty Device) | 'adj' (Tablet di-take out, 1 invoice = 1 Device)
+  vlMode: 'real', // Vidio Lite di slide Handphone by Store: 'real' (Qty Vidio Lite / Qty Device) | 'adj' (Tablet di-take out, 1 invoice = 1 Device)
   catSimOn: false, catSimStore: null, catSimMode: 'ar', simByTsh: false, opSimPct: 100, opSimSel: 1, catSimTarget: {Accessories:150, Operator:25}, rcSimOn: false, rcSimTarget: 0, rcSimTgt: {}, rcSimMode: 'ar', rcSimPct: 0, // Simulasi Target AR Repair Contract (tombol 🎯 di popup Repair Contract by Store)
   catRcTakeOut: false, // true = rincian Repair Contract TANPA unit Device/CE borongan (satu invoice berisi >=3 unit Device/handphone; RC tetap dihitung)
   catOpOpen: false, // true = popup Tabel Operator (XL / Indosat / Telkomsel per toko: Target, MTD, Estimasi, GAP, %) terbuka
@@ -4776,6 +4781,11 @@ function computeDerived(){
       x.sobRC = x.deviceVal>0 ? (x.rcVal/x.deviceVal)*100 : null;
     });
     const rows = Object.values(bySalesCatMap).sort((a,b)=>b.total-a.total);
+    { // Invoice Device (tanpa Tablet) per sales: 1 invoice = 1 (dipakai kolom Vidio Lite mode "Tanpa Tablet & 1 invoice = 1")
+      const _iv = {};
+      records.forEach(r=>{ if (!r[6] || r[2]!=='Device' || !r[11] || recIsTablet(r)) return; const o = _iv[r[6]] || (_iv[r[6]] = {}); const k = r[1]+'\u0001'+r[11]; o[k] = (o[k]||0) + (r[4]||0); });
+      rows.forEach(x=>{ const o = _iv[x.name] || {}; x.devInvNT = Object.keys(o).filter(function(k){ return o[k]>0; }).length; });
+    }
 
     // Total keseluruhan (semua sales digabung) untuk baris footer AR/SOB.
     const totals = {total:0, totalQty:0, cat:{}, catQty:{}, opBrand:{}, opBrandQty:{}, vidioVal:0, vidioQty:0, vidioLiteVal:0, vidioLiteQty:0, vidioLiteValP:0, opP:0, opQ3:0, opBrandP:{}, vidioValP:0, deviceVal:0, allVal:0, accValAll:0, medQty:0, medVal:0, rcVal:0, deviceQty:0, ceQty:0, accQty10k:0, rcQty:0};
@@ -5514,6 +5524,7 @@ function renderCategoryDetailStore(d){
     if (totO===undefined) totO = totalOmzet; if (totQ===undefined) totQ = totalQty;
     // Handphone (Device): header EST % / Omzet / Qty / Kontribusi bisa diklik untuk mengurutkan.
     const sortable = (cat==='Device'), srt = sortable ? state.catSort : null;
+    const eroM = (cat==='Device' && firstHead==='Nama Sales'); // By ERO Handphone: kolom Qty | Value (tanpa Kontribusi)
     if (srt && !(noTarget && srt.col==='pct')){
       const keyOf = {pct:function(r){ return r.hasTarget ? r.pct : null; }, omzet:function(r){ return r.omzet; }, qty:function(r){ return r.qty; }, share:function(r){ return r.share; }}[srt.col];
       const sgn = srt.dir==='asc' ? 1 : -1;
@@ -5528,8 +5539,22 @@ function renderCategoryDetailStore(d){
       const on = srt && srt.col===k;
       return '<th class="cat-sort" style="cursor:pointer;user-select:none;white-space:nowrap;'+(on?'color:var(--blue);':'')+'" onclick="setCatSort(\''+k+'\')" title="Klik untuk urutkan: terbesar &rarr; terkecil &rarr; urutan asli">'+label+(on?(srt.dir==='asc'?' \u25B2':' \u25BC'):' \u2195')+'</th>';
     };
-    const head = '<thead><tr>'+(noTarget?'<th>#</th>':'')+'<th class="cat-nm">'+firstHead+'</th>'+(noTarget?'':'<th>Target*</th>'+sth('pct', isProjectionMode()?'EST %':'Ach %'))+sth('omzet','Omzet')+sth('qty','Qty')+sth('share','Kontribusi')
+    const head = '<thead><tr>'+(noTarget?'<th>#</th>':'')+'<th class="cat-nm">'+firstHead+'</th>'+(noTarget?'':'<th>Target*</th>'+sth('pct', isProjectionMode()?'EST %':'Ach %'))+(eroM ? sth('qty','Qty')+sth('omzet','Value') : sth('omzet','Omzet')+sth('qty','Qty')+sth('share','Kontribusi'))
       +extraCols.map(function(c){ return '<th>'+c[0]+'</th>'; }).join('')+'</thead>';
+    // Vidio Lite by ERO (khusus Handphone): ikut tombol Real / Tanpa Tablet & 1 invoice = 1
+    const vlE = cat==='Device' && firstHead==='Nama Sales', vlAdjE = state.vlMode==='adj', vlNE = vlE ? (vlAdjE?3:2) : 0;
+    const vlHead = vlE ? (vlAdjE
+      ? '<th style="background:#8e24aa;color:#fff;">Vidio Lite<br>Qty</th><th style="background:#6a1b9a;color:#fff;" title="Jumlah invoice yang berisi Device (tanpa Tablet). 1 invoice = 1">Invoice<br>Device</th><th style="background:#6a1b9a;color:#fff;" title="Qty Vidio Lite / Invoice Device (tanpa Tablet)">% vs<br>Invoice</th>'
+      : '<th style="background:#8e24aa;color:#fff;">Vidio Lite<br>Qty</th><th style="background:#8e24aa;color:#fff;" title="Qty Vidio Lite / Qty Device (semua unit, termasuk Tablet)">% vs<br>Qty Device</th>') : '';
+    function vlCellsE(a){
+      if (!vlE) return '';
+      const nn = function(n){ return Math.round(n||0).toLocaleString('en-US'); };
+      const pc = function(v){ return (v===null||v===undefined||!isFinite(v)) ? '-' : pf(v)+'%'; };
+      if (!a) return new Array(vlNE+1).join('<td style="text-align:right;">-</td>');
+      const q = opEroProv(a)['Vidio Lite'].q, dq = a.deviceQty||0, iv = a.devInvNT||0;
+      return vlAdjE ? '<td style="text-align:right;">'+nn(q)+'</td><td style="text-align:right;">'+nn(iv)+'</td><td style="text-align:right;">'+pc(iv>0 ? q/iv*100 : null)+'</td>'
+                    : '<td style="text-align:right;">'+nn(q)+'</td><td style="text-align:right;">'+pc(dq>0 ? q/dq*100 : null)+'</td>';
+    }
     let body = '';
     rows.forEach((r,ri)=>{
       const pctTxt = r.hasTarget ? fmtPct(r.pct) : '-';
@@ -5538,21 +5563,24 @@ function renderCategoryDetailStore(d){
       body += '<tr'+(clickStore?' class="store-row-click'+(isActive?' store-row-active':'')+'" onclick="selectCatDetailStore(\''+String(r.achvKey).replace(/'/g,"\\'")+'\')" title="Klik untuk lihat pencapaian by ERO toko ini"':(firstHead==='Nama Sales' && !clickStore ? ' class="store-row-click'+(state.catEroSel===r.name?' store-row-active':'')+'" data-ero="'+escapeHtml(r.name)+'" onclick="selectCatEro(this.dataset.ero)" title="Klik untuk lihat tipe barang yang dijual ERO ini"':''))+'>'+(noTarget?'<td style="color:var(--muted);text-align:left;">'+(ri+1)+'</td>':'')+'<td class="cat-nm" style="color:var(--text-strong);font-weight:800;">'+escapeHtml(r.name)+(showN?' <span style="color:var(--muted);font-weight:800;">('+r.n+' toko)</span>':'')+'</td>'
         +(noTarget?'':'<td style="text-align:right;">'+(canEditTargets() ? editableNum(r.target, true, 'catStore', r.ovKey) : (r.hasTarget?fmt(r.target):'-'))+'</td>'
         +'<td style="text-align:right;color:'+col+';font-weight:800;">'+pctTxt+'</td>')
-        +'<td style="text-align:right;color:var(--text-strong);">'+fmt(r.omzet)+'</td>'
-        +'<td style="text-align:right;">'+fmt(r.qty)+'</td>'
-        +'<td style="text-align:right;">'+(r.share===null?'-':fmtPct(r.share))+'</td>'
+        +(eroM ? '<td style="text-align:right;">'+fmt(r.qty)+'</td>'
+                 +'<td style="text-align:right;color:var(--text-strong);">'+fmt(r.omzet)+'</td>'
+               : '<td style="text-align:right;color:var(--text-strong);">'+fmt(r.omzet)+'</td>'
+                 +'<td style="text-align:right;">'+fmt(r.qty)+'</td>'
+                 +'<td style="text-align:right;">'+(r.share===null?'-':fmtPct(r.share))+'</td>')
         +extraCols.map(function(c){ return arSobCell(r.achv || achvMap[r.achvKey], c[1]); }).join('')
+        +vlCellsE(r.achv || achvMap[r.achvKey])
         +'</tr>';
       if (isActive){
-        body += '<tr class="ero-expand-row"><td colspan="'+(6+extraCols.length)+'" style="padding:0 0 8px 0;border-bottom:1px solid var(--border);">'+eroHtml+'</td></tr>';
+        body += '<tr class="ero-expand-row"><td colspan="'+(6+extraCols.length+vlNE)+'" style="padding:0 0 8px 0;border-bottom:1px solid var(--border);">'+eroHtml+'</td></tr>';
       }
       if (firstHead==='Nama Sales' && !clickStore && state.catEroSel===r.name){
-        body += '<tr class="ero-expand-row"><td colspan="'+((noTarget?1:0)+1+(noTarget?0:2)+3+extraCols.length)+'" style="padding:0 0 8px 0;border-bottom:1px solid var(--border);">'+eroTypeBox(r.name)+'</td></tr>';
+        body += '<tr class="ero-expand-row"><td colspan="'+((noTarget?1:0)+1+(noTarget?0:2)+(eroM?2:3)+extraCols.length+vlNE)+'" style="padding:0 0 8px 0;border-bottom:1px solid var(--border);">'+eroTypeBox(r.name)+'</td></tr>';
       }
     });
-    const foot = '<tfoot><tr>'+(noTarget?'<td></td>':'')+'<td class="cat-nm" style="font-weight:800;color:var(--text-strong);">Total</td>'+(noTarget?'':'<td style="text-align:right;font-weight:800;color:var(--text-strong);">'+(function(){ const s=rows.reduce(function(a,r){return a+(r.target||0);},0); return s>0?fmt(s):'-'; })()+'</td><td></td>')+'<td style="text-align:right;font-weight:800;color:var(--text-strong);">'+fmt(totO)+'</td><td style="text-align:right;font-weight:800;">'+fmt(totQ)+'</td><td style="text-align:right;font-weight:800;">'+(totO>0?'100%':'-')+'</td>'
-      +extraCols.map(function(c){ return arSobCell(achvTotal, c[1]); }).join('')+'</tr></tfoot>';
-    return '<div class="achv-table-wrap"><table>'+head+'<tbody>'+body+'</tbody>'+foot+'</table></div>';
+    const foot = '<tfoot><tr>'+(noTarget?'<td></td>':'')+'<td class="cat-nm" style="font-weight:800;color:var(--text-strong);">Total</td>'+(noTarget?'':'<td style="text-align:right;font-weight:800;color:var(--text-strong);">'+(function(){ const s=rows.reduce(function(a,r){return a+(r.target||0);},0); return s>0?fmt(s):'-'; })()+'</td><td></td>')+''+(eroM ? '<td style="text-align:right;font-weight:800;">'+fmt(totQ)+'</td><td style="text-align:right;font-weight:800;color:var(--text-strong);">'+fmt(totO)+'</td>' : '<td style="text-align:right;font-weight:800;color:var(--text-strong);">'+fmt(totO)+'</td><td style="text-align:right;font-weight:800;">'+fmt(totQ)+'</td><td style="text-align:right;font-weight:800;">'+(totO>0?'100%':'-')+'</td>')
+      +extraCols.map(function(c){ return arSobCell(achvTotal, c[1]); }).join('')+vlCellsE(achvTotal).replace(/<td /g,'<td class="vl-tot" ').replace(/style="text-align:right;"/g,'style="text-align:right;font-weight:800;"')+'</tr></tfoot>';
+    return '<div class="achv-table-wrap"><table>'+head.replace('</thead>', vlHead+'</thead>')+'<tbody>'+body+'</tbody>'+foot+'</table></div>';
   }
   // Format pencapaian by Store gaya tabel Excel (SAP CODE | STORE NAME | TARGET | MTD qty/value | EST qty/value | GAP | %)
   // untuk kategori Laptop, CE, Accessories & Repair Contract. Klik toko tetap membuka by ERO; kolom AR/SOB tetap ada.
@@ -5560,7 +5588,8 @@ function renderCategoryDetailStore(d){
   function tblStoreNew(rows){
     const lbl = periodCompareLabel();
     const gapTxt = g => g<0 ? '('+fmt(-g)+')' : fmt(g);
-    const HB = 'background:#1f2f5f;color:#ffffff;'; // warna header sama gaya Racing Operator
+    const DEVPV = cat==='Device'; // Handphone: font & warna mengikuti slide Operator by Store (tabel pivot .pv-hp)
+    const HB = DEVPV ? '' : 'background:#1f2f5f;color:#ffffff;'; // warna header sama gaya Racing Operator
     const sortable = (cat==='Device'), srt = sortable ? state.catSort : null;
     const sth = function(k, label){
       if (!sortable) return '<th style="'+HB+'">'+label+'</th>';
@@ -5579,9 +5608,26 @@ function renderCategoryDetailStore(d){
       return arSobCell(a, kind);
     }
     const extraH = xCols.map(function(c){ return '<th rowspan="2" style="'+HB+'">'+c[0]+'</th>'; }).join('');
-    const head = '<thead><tr><th rowspan="2" style="background:var(--sub);min-width:170px;">STORE</th><th rowspan="2" style="'+HB+'">TARGET</th>'
-      +'<th colspan="2" style="'+HB+'">MTD</th><th colspan="2" style="'+HB+'">'+lbl+'</th><th rowspan="2" style="'+HB+'">GAP</th><th rowspan="2" style="'+HB+'">%</th>'+extraH+'</tr>'
-      +'<tr>'+sth('qty','QTY')+sth('omzet','VALUE')+'<th style="'+HB+'">QTY</th><th style="'+HB+'">VALUE</th></tr></thead>';
+    // Vidio Lite (khusus Handphone): Real = Qty Vidio Lite / Qty Device; Tanpa Tablet & 1 invoice = 1 = Qty Vidio Lite / Invoice Device (tanpa Tablet)
+    const vlOn = cat==='Device', vlAdj = state.vlMode==='adj', vlN = vlOn ? (vlAdj?3:2) : 0;
+    const VLH = 'background:#8e24aa;color:#fff;', VLH2 = 'background:#6a1b9a;color:#fff;';
+    const vlTop = vlOn ? '<th colspan="'+vlN+'" style="'+VLH+'">Vidio Lite <span style="font-weight:600;font-size:.82em;">'+(vlAdj?'(tanpa Tablet, 1 invoice = 1)':'(real)')+'</span></th>' : '';
+    const vlSub = vlOn ? (vlAdj
+      ? '<th style="'+VLH+'">QTY</th><th style="'+VLH2+'" title="Jumlah invoice yang berisi Device (tanpa Tablet). 1 invoice = 1, berapa pun unit Device di dalamnya">Invoice<br>Device</th><th style="'+VLH2+'" title="Qty Vidio Lite / Invoice Device (tanpa Tablet)">% vs<br>Invoice</th>'
+      : '<th style="'+VLH+'">QTY</th><th style="'+VLH+'" title="Qty Vidio Lite / Qty Device (semua unit, termasuk Tablet)">% vs<br>Qty Device</th>') : '';
+    function vlCells(a, st){
+      if (!vlOn) return '';
+      const sa = st ? ' style="'+st+'"' : '';
+      const nn = function(n){ return Math.round(n||0).toLocaleString('en-US'); };
+      const pc = function(v){ return (v===null||v===undefined||!isFinite(v)) ? '-' : pf(v)+'%'; };
+      if (!a) return new Array(vlN+1).join('<td'+sa+'>-</td>');
+      const q = opEroProv(a)['Vidio Lite'].q, dq = a.deviceQty||0, iv = a.devInvNT||0;
+      return vlAdj ? '<td'+sa+'>'+nn(q)+'</td><td'+sa+'>'+nn(iv)+'</td><td'+sa+'>'+pc(iv>0 ? q/iv*100 : null)+'</td>'
+                   : '<td'+sa+'>'+nn(q)+'</td><td'+sa+'>'+pc(dq>0 ? q/dq*100 : null)+'</td>';
+    }
+    const head = '<thead><tr><th rowspan="2" style="'+(DEVPV?'':'background:var(--sub);')+'min-width:170px;">'+(DEVPV?'TSH / Store':'STORE')+'</th><th rowspan="2" style="'+HB+'">TARGET</th>'
+      +'<th colspan="2" style="'+HB+'">MTD</th><th colspan="2" style="'+HB+'">'+lbl+'</th><th rowspan="2" style="'+HB+'">GAP</th><th rowspan="2" style="'+HB+'">%</th>'+extraH+vlTop+'</tr>'
+      +'<tr>'+sth('qty','QTY')+sth('omzet','VALUE')+'<th style="'+HB+'">QTY</th><th style="'+HB+'">VALUE</th>'+vlSub+'</tr></thead>';
     const scale = makeColorScale(rows.map(function(r){ return r.hasTarget ? r.pct : null; }));
     const B = ' style="font-weight:800;"';
     function sortWithin(list){
@@ -5603,7 +5649,7 @@ function renderCategoryDetailStore(d){
     }
     // Total AR & SOB per TSH/Area: jumlahkan komponen semua toko dalam area, lalu hitung ulang rasionya.
     function aggAchv(list){
-      const o = {deviceQty:0, deviceVal:0, ceQty:0, accQty10k:0, allVal:0, accValAll:0, rcQty:0, rcVal:0, arAccDenom:0, opP:0, opQ3:0}; let any = false;
+      const o = {deviceQty:0, deviceVal:0, ceQty:0, accQty10k:0, allVal:0, accValAll:0, rcQty:0, rcVal:0, arAccDenom:0, opP:0, opQ3:0, vidioLiteQty:0, vidioLiteVal:0, vidioLiteValP:0, devInvNT:0}; let any = false;
       list.forEach(function(r){ const a = achvMapNew[r.achvKey]; if (!a) return; any = true; Object.keys(o).forEach(function(k){ o[k] += (a[k]||0); }); });
       if (!any) return null;
       o.arAccDev = o.deviceQty>0 ? o.accQty10k/o.deviceQty*100 : null;
@@ -5612,10 +5658,10 @@ function renderCategoryDetailStore(d){
       o.sobRC = o.deviceVal>0 ? o.rcVal/o.deviceVal*100 : null;
       return o;
     }
-    function areaExtra(list){ const a = aggAchv(list); return xCols.map(function(c){ return a ? xCell(a, c[1]) : '<td>-</td>'; }).join(''); }
+    function areaExtra(list){ const a = aggAchv(list); return xCols.map(function(c){ return a ? xCell(a, c[1]) : '<td>-</td>'; }).join('')+vlCells(a, 'font-weight:800;'); }
     function areaHdr(g, list){
       const t = sums(list);
-      return '<tr class="area-hdr"><td class="cat-nm" style="text-align:left;">'+racingAreaLabel(g)+'</td>'
+      return '<tr class="'+(DEVPV?'pv-tsh':'area-hdr')+'"><td class="cat-nm" style="text-align:left;">'+racingAreaLabel(g)+'</td>'
         +'<td'+B+'>'+(t.t>0?fmt(t.t):'-')+'</td><td'+B+'>'+fmt(t.q)+'</td><td'+B+'>'+fmt(t.v)+'</td><td'+B+'>'+fmt(t.eq)+'</td><td'+B+'>'+fmt(t.ev)+'</td>'
         +'<td'+B+'>'+(t.t>0?gapTxt(t.gap):'-')+'</td><td'+B+'>'+(t.pct===null?'-':fmtPct(t.pct))+'</td>'+areaExtra(list)+'</tr>';
     }
@@ -5623,16 +5669,17 @@ function renderCategoryDetailStore(d){
       const isActive = r.achvKey===state.catDetailStore;
       const gap = r.omzet - r.pTarget; // GAP = MTD Value - Target
       const bg = r.hasTarget ? scale(r.pct) : '';
-      let h = '<tr class="store-row-click'+(isActive?' store-row-active':'')+'" onclick="if(!event.target.closest(\'input,button,[contenteditable]\'))selectCatDetailStore(\''+String(r.achvKey).replace(/'/g,"\\'")+'\')" title="Klik untuk lihat pencapaian by ERO toko ini">'
-        +'<td class="cat-nm" style="text-align:left;'+(isActive?'background:rgba(255,200,60,.28);':'')+'font-weight:'+(isActive?'800':'600')+';">'+(isActive?'\u25BE ':'\u25B8 ')+escapeHtml(r.name)+'</td>'
+      let h = '<tr class="'+(DEVPV?'pv-store ':'')+'store-row-click'+(isActive?' store-row-active':'')+'" onclick="if(!event.target.closest(\'input,button,[contenteditable]\'))selectCatDetailStore(\''+String(r.achvKey).replace(/'/g,"\\'")+'\')" title="Klik untuk lihat pencapaian by ERO toko ini">'
+        +'<td class="cat-nm" style="text-align:left;'+(DEVPV?'':(isActive?'background:rgba(255,200,60,.28);':'')+'font-weight:'+(isActive?'800':'600')+';')+'">'+(isActive?'\u25BE ':'\u25B8 ')+escapeHtml(DEVPV ? String(r.name).toUpperCase() : r.name)+'</td>'
         +'<td>'+(canEditTargets() ? editableNum(r.target, true, 'catStore', r.ovKey) : (r.hasTarget?fmt(r.pTarget):'-'))+'</td>'
         +'<td>'+fmt(r.qty)+'</td><td>'+fmt(r.omzet)+'</td><td>'+fmt(r.estQty)+'</td><td>'+fmt(r.estVal)+'</td>'
         +'<td>'+(r.hasTarget?gapTxt(gap):'-')+'</td>'
         +'<td style="font-weight:800;'+(bg?'background:'+bg+';':'')+'">'+(r.hasTarget?fmtPct(r.pct):'-')+'</td>'
         +xCols.map(function(c){ return xCell(achvMapNew[r.achvKey], c[1]); }).join('')
+        +vlCells(achvMapNew[r.achvKey])
         +'</tr>';
       if (isActive){
-        h += '<tr class="ero-expand-row"><td colspan="'+(8+xCols.length)+'" style="padding:0 0 8px 0;border-bottom:1px solid var(--border);">'+eroHtml+'</td></tr>';
+        h += '<tr class="ero-expand-row"><td colspan="'+(8+xCols.length+vlN)+'" style="padding:0 0 8px 0;border-bottom:1px solid var(--border);">'+eroHtml+'</td></tr>';
       }
       return h;
     }
@@ -5648,15 +5695,15 @@ function renderCategoryDetailStore(d){
       sortWithin(rows).forEach(function(r){ body += storeRow(r); });
     }
     const T = sums(rows);
-    const FS = 'background:#1f2f5f;color:#ffffff;font-weight:800;';
-    const foot = '<tfoot><tr class="pv-total"><td style="background:var(--sub);font-weight:800;text-align:left;">GRAND TOTAL</td><td style="'+FS+'">'+(T.t>0?fmt(T.t):'-')+'</td>'
+    const FS = DEVPV ? '' : 'background:#1f2f5f;color:#ffffff;font-weight:800;';
+    const foot = '<tfoot><tr class="pv-total"><td style="'+(DEVPV?'':'background:var(--sub);')+'font-weight:800;text-align:left;">GRAND TOTAL</td><td style="'+FS+'">'+(T.t>0?fmt(T.t):'-')+'</td>'
       +'<td style="'+FS+'">'+fmt(totalQty)+'</td><td style="'+FS+'">'+fmt(totalOmzet)+'</td>'
       +'<td style="'+FS+'">'+fmt(T.eq)+'</td><td style="'+FS+'">'+fmt(T.ev)+'</td>'
       +'<td style="'+FS+'">'+(T.t>0?gapTxt(totalOmzet-T.t):'-')+'</td>'
       +'<td style="'+FS+'">'+(T.pct===null?'-':fmtPct(T.pct))+'</td>'
-      +xCols.map(function(c){ return xCell(d.catAchvTotal, c[1]); }).join('')+'</tr></tfoot>';
-    const cg = '<colgroup><col style="width:285px;min-width:285px;">'+new Array(7+xCols.length+1).join('<col style="width:132px;min-width:132px;">')+'</colgroup>'; // kolom angka lebarnya sama semua
-    return '<div class="pivot-wrap"><table class="pivot-tbl op-tbl cat-uni">'+cg+head+'<tbody>'+body+'</tbody>'+foot+'</table></div>'; // kelas sama dengan Racing Operator: tabel otomatis diperkecil agar semua kolom muat
+      +xCols.map(function(c){ return xCell(d.catAchvTotal, c[1]); }).join('')+vlCells(d.catAchvTotal, FS)+'</tr></tfoot>';
+    const cg = '<colgroup><col style="width:285px;min-width:285px;">'+new Array(7+xCols.length+vlN+1).join('<col style="width:132px;min-width:132px;">')+'</colgroup>'; // kolom angka lebarnya sama semua
+    return '<div class="pivot-wrap"><table class="pivot-tbl '+(DEVPV?'pv-hp':'op-tbl cat-uni')+'">'+(DEVPV?'':cg)+head+'<tbody>'+body+'</tbody>'+foot+'</table></div>'; // kelas sama dengan Racing Operator: tabel otomatis diperkecil agar semua kolom muat
   }
   // Accessories & Operator: tampilan by Store gaya Tabel Pivot (Device vs kategori, Ar, SoB), hanya baris Store.
   // Klik toko membuka 👤 By ERO (Sales / SPG) dengan format kolom yang sama, dan 🏷️ By Tipe (Barang Terjual).
@@ -5692,10 +5739,8 @@ function renderCategoryDetailStore(d){
   function pivHead(firstLabel){
     const catLbl = pivMode==='op' ? 'Operator' : (pivMode==='rc' ? 'Repair Contract' : 'Accessories');
     return '<thead><tr><th rowspan="2" style="min-width:190px;">'+firstLabel+'</th><th colspan="2">'+((pivMode==='op'||pivMode==='acc')?'Device':'Device + CE')+'</th><th colspan="2">'+catLbl+'</th>'
-      +(pivMode==='acc'?'<th colspan="2" style="'+pivMh+'">Medpoin</th>':'')+(pivMode==='op'?'<th colspan="'+(state.vlMode==='adj'?3:2)+'" style="background:#8e24aa;color:#fff;">Vidio Lite'+(state.vlMode==='adj'?' <span style="font-weight:600;font-size:.82em;">(tanpa Tablet, 1 invoice = 1)</span>':' <span style="font-weight:600;font-size:.82em;">(real)</span>')+'</th>':'')+(pivMode==='rc'?'<th colspan="3" style="'+pivMh+'" title="Mix Repair Contract per durasi proteksi (qty dan % dari Qty Repair Contract)">Mix RC</th>':'')+(pivMode==='rc'?'<th rowspan="2" title="Unit (Device + CE) terjual tanpa Repair Contract">Lost RC<br>(unit)</th>':'')+'<th rowspan="2">Ar</th><th rowspan="2">SoB</th></tr>'
-      +'<tr><th>Qty</th><th>Value</th><th>Qty</th><th>Value</th>'+(pivMode==='acc'?'<th style="'+pivMh+'">Qty</th><th style="'+pivMh+'">Value</th>':'')+(pivMode==='op'?(state.vlMode==='adj'
-        ? '<th style="background:#8e24aa;color:#fff;">Qty</th><th style="background:#6a1b9a;color:#fff;" title="Jumlah invoice yang berisi Device (tanpa Tablet). 1 invoice = 1, berapa pun unit Device di dalamnya">Invoice<br>Device</th><th style="background:#6a1b9a;color:#fff;" title="Qty Vidio Lite / Invoice Device (tanpa Tablet)">% vs<br>Invoice</th>'
-        : '<th style="background:#8e24aa;color:#fff;">Qty</th><th style="background:#8e24aa;color:#fff;" title="Qty Vidio Lite / Qty Device (semua unit, termasuk Tablet)">% vs<br>Qty Device</th>'):'')+(pivMode==='rc'?'<th style="'+pivMh+'">1 Thn</th><th style="'+pivMh+'">2 Thn</th><th style="'+pivMh+'">3 Thn</th>':'')+'</tr></thead>';
+      +(pivMode==='acc'?'<th colspan="2" style="'+pivMh+'">Medpoin</th>':'')+(pivMode==='rc'?'<th colspan="3" style="'+pivMh+'" title="Mix Repair Contract per durasi proteksi (qty dan % dari Qty Repair Contract)">Mix RC</th>':'')+(pivMode==='rc'?'<th rowspan="2" title="Unit (Device + CE) terjual tanpa Repair Contract">Lost RC<br>(unit)</th>':'')+'<th rowspan="2">Ar</th><th rowspan="2">SoB</th></tr>'
+      +'<tr><th>Qty</th><th>Value</th><th>Qty</th><th>Value</th>'+(pivMode==='acc'?'<th style="'+pivMh+'">Qty</th><th style="'+pivMh+'">Value</th>':'')+(pivMode==='rc'?'<th style="'+pivMh+'">1 Thn</th><th style="'+pivMh+'">2 Thn</th><th style="'+pivMh+'">3 Thn</th>':'')+'</tr></thead>';
   }
   function pivCells(p, arScale, sobScale){
     function arTd(v){
@@ -5710,7 +5755,6 @@ function renderCategoryDetailStore(d){
     }
     return '<td>'+pivNum(p.dq)+'</td><td>'+pivNum(p.dv)+'</td><td>'+pivNum(p.cq)+'</td><td>'+pivVal(p.cv)+'</td>'
       +(pivMode==='acc' ? '<td>'+pivVal(p.mq)+'</td><td>'+pivVal(p.mv)+'</td>' : '')
-      +(pivMode==='op' ? (function(){ const pc = function(v){ return (v===null||v===undefined||!isFinite(v)) ? '-' : pf(v)+'%'; }; return state.vlMode==='adj' ? '<td>'+pivNum(p.vlq)+'</td><td>'+pivNum(p.ivq)+'</td><td>'+pc(p.vlp2)+'</td>' : '<td>'+pivNum(p.vlq)+'</td><td>'+pc(p.vlp)+'</td>'; })() : '')
       +(pivMode==='rc' ? [p.y1,p.y2,p.y3].map(function(q){ q = q||0; return q>0 ? '<td>'+pivNum(q)+' <span style="color:var(--muted);font-size:.82em;">('+Math.round(q/(p.cq||1)*100)+'%)</span></td>' : '<td>-</td>'; }).join('') : '')
       +(pivMode==='rc' ? (function(){ const lost = Math.max(0, p.dq-p.cq); return '<td style="font-weight:'+(lost>0?'800':'700')+';'+(lost>0?'color:var(--red);':'')+'">'+(p.dq>0 ? pivNum(lost) : '-')+'</td>'; })() : '')
       +arTd(p.ar)+sobTd(p.sob);
@@ -5719,7 +5763,7 @@ function renderCategoryDetailStore(d){
     const ents = rows.map(function(r){ const a = (d.catAchvByStore||{})[r.achvKey]; return a ? {key:r.achvKey, name:r.name, p:pivPv(a), raw:a} : null; })
       .filter(Boolean).sort((a,b)=>String(a.name).localeCompare(String(b.name),'id'));
     if (!ents.length) return '<div class="cat-hint">Belum ada data di rentang tanggal terpilih.</div>';
-    const ncol = pivMode==='acc' ? 9 : (pivMode==='rc' ? 11 : (pivMode==='op' ? (state.vlMode==='adj' ? 10 : 9) : 7));
+    const ncol = pivMode==='acc' ? 9 : (pivMode==='rc' ? 11 : (pivMode==='op' ? 7 : 7));
     // Baris toko: klik nama toko -> rincian By ERO / By Tipe / Top 10 by Tipe tepat di bawah toko tsb.
     function storeRowHtml(e, indent){
       const isActive = e.key===state.catDetailStore;
@@ -5763,7 +5807,7 @@ function renderCategoryDetailStore(d){
     }
     const foot = d.catAchvTotal ? '<tfoot><tr class="pv-total"><td>Grand Total</td>'+pivCells(pivPv(d.catAchvTotal), null, null)+'</tr></tfoot>' : '';
     return '<div class="pivot-wrap"><table class="pivot-tbl pv-hp">'+pivHead(grp ? 'TSH / Store' : 'Row Labels')+'<tbody>'+body+'</tbody>'+foot+'</table></div>'
-      +'<div class="cat-hint x-note" style="margin-top:4px;">Baris berwarna = total per TSH (area). Klik nama toko untuk melihat rincian By ERO, By Tipe &amp; Top 10 by Tipe.'+(pivMode==='acc' ? arNote : '')+(pivMode==='op' ? (state.vlMode==='adj' ? ' Vidio Lite (tanpa Tablet, 1 invoice = 1): <b>Invoice Device</b> = jumlah invoice yang berisi Device tanpa Tablet (berapa pun unit dalam 1 invoice dihitung 1). <b>% vs Invoice</b> = Qty Vidio Lite &divide; Invoice Device.' : ' Vidio Lite (real): <b>% vs Qty Device</b> = Qty Vidio Lite &divide; Qty Device (semua unit Device, Tablet ikut terhitung).') : '')+(pivMode==='rc' ? ' Mix RC = Qty Repair Contract per durasi proteksi 1 / 2 / 3 tahun (angka dalam kurung = % dari Qty Repair Contract). Durasi dibaca dari kode produk ADLD12 / ADLD24 / ADLD36 (ADLD24+EW12 dihitung 2 tahun, ADLD36+EW24 dihitung 3 tahun); produk yang kodenya tidak terbaca tidak masuk mix.' : '')+'</div>';
+      +'<div class="cat-hint x-note" style="margin-top:4px;">Baris berwarna = total per TSH (area). Klik nama toko untuk melihat rincian By ERO, By Tipe &amp; Top 10 by Tipe.'+(pivMode==='acc' ? arNote : '')+(pivMode==='rc' ? ' Mix RC = Qty Repair Contract per durasi proteksi 1 / 2 / 3 tahun (angka dalam kurung = % dari Qty Repair Contract). Durasi dibaca dari kode produk ADLD12 / ADLD24 / ADLD36 (ADLD24+EW12 dihitung 2 tahun, ADLD36+EW24 dihitung 3 tahun); produk yang kodenya tidak terbaca tidak masuk mix.' : '')+'</div>';
   }
   // By ERO (Sales / SPG) toko yang diklik: kolom SAMA dengan tampilan by Store di atas.
   // Operator: kolom "Operator" diganti kolom per provider (Indosat | XL | Telkomsel | Vidio | Vidio Lite); Ar & SoB tetap dihitung dari total Operator.
@@ -5858,7 +5902,7 @@ function renderCategoryDetailStore(d){
     +((cat==='Accessories'||cat==='Operator') && state.catSimOn ? catSimHtml(d, cat, storeRows) : '')
     +((cat==='Repair Contract' && state.rcSimOn) || ((cat==='Accessories'||cat==='Operator') && state.catSimOn) ? '' : (function(){ return '<h4>🏬 BY STORE</h4>'
     +'<div class="pv-ctl">'
-      +(cat==='Operator' ? '<span style="font-size:11px;color:var(--muted);">Vidio Lite:</span><button class="pv-btn'+(state.vlMode!=='adj'?' on':'')+'" onclick="setVlMode(\'real\')" title="Qty Vidio Lite / Qty Device (semua unit Device, Tablet ikut)">Real</button><button class="pv-btn'+(state.vlMode==='adj'?' on':'')+'" onclick="setVlMode(\'adj\')" title="Tablet di-take out; 1 invoice berisi lebih dari 1 Device tetap dihitung 1">Tanpa Tablet &amp; 1 invoice = 1</button>' : '')
+      +(cat==='Device' ? '<span style="font-size:11px;color:var(--muted);">Vidio Lite:</span><button class="pv-btn'+(state.vlMode!=='adj'?' on':'')+'" onclick="setVlMode(\'real\')" title="Qty Vidio Lite / Qty Device (semua unit Device, Tablet ikut)">Real</button><button class="pv-btn'+(state.vlMode==='adj'?' on':'')+'" onclick="setVlMode(\'adj\')" title="Tablet di-take out; 1 invoice berisi lebih dari 1 Device tetap dihitung 1">Tanpa Tablet &amp; 1 invoice = 1</button>' : '')
       +((state.locked || cat==='Accessories' || cat==='Operator' || cat==='Repair Contract') ? '' : '<button class="pv-btn'+(state.editing?' on':'')+'" onclick="toggleEditing()">'+(state.editing?'✓ Selesai Isi Target':'✎ Isi / Edit Target per Toko')+'</button>')
       +(!state.locked && cat!=='Accessories' && cat!=='Operator' && cat!=='Repair Contract' && state.editing && isMultiMonthRange() ? '<span style="font-size:10.5px;color:var(--yellow);">Target hanya bisa diedit saat rentang dalam 1 bulan</span>' : '')
       +(!state.locked && cat!=='Accessories' && cat!=='Operator' && cat!=='Repair Contract' && state.editing && !isMultiMonthRange() ? '<span style="font-size:10.5px;color:var(--muted);">Kosongkan kolom untuk kembali ke perkiraan otomatis</span>' : '')
@@ -8955,7 +8999,7 @@ function downloadAllSlides(){
    Toko dicocokkan lewat KODE (Plant = Site Code), bukan nama (nama di sheet Stock terpotong 30 huruf).
    DOS (Days of Stock) = stock / rata-rata jual per hari pada periode terpilih (qty bersih, Master Data s/d tanggal transaksi terakhir). */
 const STK_T = {low:7, ok:14, high:60}; // batas DOS: <7 Kritis | 7-14 Sehat (2 minggu) | 15-60 Berlebih | >60 / tak terjual = Slow
-function stk(){ return state.stk || (state.stk = {view:'store', win:30, cat:'', q:'', iq:'', iqArt:'', cq:'', st:'', sort:null, all:false, art:'', store:'', a:'', b:'', cats:[], catOpen:false, catq:''}); }
+function stk(){ return state.stk || (state.stk = {view:'store', win:30, cat:'', q:'', iq:'', iqArt:'', cq:'', st:'', sort:null, all:false, art:'', store:'', a:'', b:'', brand:'', cats:[], catOpen:false, catq:'', cs:[], csOpen:false, csq:''}); }
 function stkSet(k,v){ const c=stk(); c[k]=v; if(k!=='all') c.all=false; if(k!=='art') c.art=''; render(); }
 function stkKpiStatus(st){ // klik KPI "SKU Kritis / Slow" -> buka tab DOS Barang terfilter status tsb
   const c = stk(); c.view='dos'; c.st=st; c.q=''; c.store=''; c.art=''; c.all=false;
@@ -8992,7 +9036,40 @@ function stkCatMenu(e){ if(e) e.stopPropagation(); const c=stk(); c.catOpen=!c.c
 function stkCatClear(e){ if(e) e.stopPropagation(); const c=stk(); c.cats=[]; c.all=false; render(); }
 document.addEventListener('click', function(e){
   const c = state.stk; if (c && c.catOpen && !e.target.closest('[data-menu="stkcat"]')){ c.catOpen = false; render(); }
+  if (c && c.csOpen && !e.target.closest('[data-menu="stkcs"]')){ c.csOpen = false; render(); }
 });
+/* ===== Komparasi Toko: pilih toko sebanyak apa pun (tanpa batas), dibandingkan berdampingan ===== */
+function stkCsRender(){ // render ulang tapi posisi scroll daftar toko tidak lompat ke atas
+  const el = document.querySelector('.stk-csscroll'), top = el ? el.scrollTop : 0;
+  render();
+  const el2 = document.querySelector('.stk-csscroll'); if (el2) el2.scrollTop = top;
+}
+function stkCsMenu(e){ if(e) e.stopPropagation(); const c=stk(); c.csOpen=!c.csOpen; render(); }
+function stkCsToggle(enc){ const c=stk(); c.cs=c.cs||[]; const n=decodeURIComponent(enc), i=c.cs.indexOf(n); if (i>=0) c.cs.splice(i,1); else c.cs.push(n); c.all=false; stkCsRender(); }
+function stkCsClear(e){ if(e) e.stopPropagation(); const c=stk(); c.cs=[]; c.all=false; stkCsRender(); }
+function stkCsAll(e){ // pilih semua toko yang tampil di daftar (mengikuti kotak cari toko)
+  if(e) e.stopPropagation(); const c=stk(), D=stkData(); if(!D) return; c.cs=c.cs||[];
+  const q=(c.csq||'').toLowerCase().split(/\s+/).filter(Boolean);
+  Object.keys(D.scope).sort().forEach(function(n){ const t=(n+' '+D.scope[n]).toLowerCase(); if (q.every(function(w){ return t.indexOf(w)>=0; }) && c.cs.indexOf(n)<0) c.cs.push(n); });
+  c.all=false; stkCsRender();
+}
+function stkCsDropdown(D){
+  const c = stk(); c.cs = c.cs||[];
+  const q = (c.csq||'').toLowerCase().split(/\s+/).filter(Boolean), names = Object.keys(D.scope).sort();
+  const sel = c.cs.filter(function(n){ return n in D.scope; });
+  let h = '<span class="stk-catdd" data-menu="stkcs"><button type="button" class="stk-catbtn" onclick="stkCsMenu(event)" title="Pilih toko yang mau dibandingkan (bebas, lebih dari dua pun boleh)">🏬 Pilih toko: <b>'+(sel.length?sel.length+' dipilih':'belum ada')+'</b> <span>'+(c.csOpen?'▴':'▾')+'</span></button>';
+  if (c.csOpen){
+    h += '<div class="stk-catpanel" style="min-width:320px;"><input class="stk-in" data-focuskey="stkcsq" value="'+stkEsc(c.csq||'')+'" placeholder="🔎 Cari toko / area" oninput="stkIn(\'csq\',this)">'
+      + '<div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:11px;font-weight:800;"><a href="#" onclick="stkCsAll(event);return false;" style="color:var(--green);">✓ Pilih semua yang tampil</a><a href="#" onclick="stkCsClear(event);return false;" style="color:var(--red);">✕ Hapus pilihan</a></div>'
+      + '<div class="stk-csscroll" style="max-height:300px;overflow:auto;">'
+      + names.filter(function(n){ const t=(n+' '+D.scope[n]).toLowerCase(); return q.every(function(w){ return t.indexOf(w)>=0; }); }).map(function(n){
+          const on = c.cs.indexOf(n)>=0;
+          return '<div class="stk-catopt'+(on?' on':'')+'" onclick="stkCsToggle(\''+encodeURIComponent(n)+'\')"><span class="bx"></span><span>'+stkEsc(n)+'</span><i>'+stkEsc(D.scope[n]||'')+'</i></div>';
+        }).join('')
+      + '</div></div>';
+  }
+  return h+'</span>';
+}
 function stkArt(a){ const c=stk(); c.art = (c.art===a) ? '' : a; render(); }
 function stkIqArt(a){ const c=stk(); c.iqArt = (c.iqArt===a) ? '' : a; render(); }
 function stkIn(k,el){ const c=stk(); c[k]=el.value; if(k==='iq') c.iqArt=''; c.all=false; scheduleRender(250); }
@@ -9007,6 +9084,17 @@ function stkInfo(qty, sold, days){
   if (dos<=STK_T.high) return {dos:dos, s:'Berlebih', c:'var(--yellow)'};
   return {dos:dos, s:'Slow', c:'var(--blue)'};
 }
+// Penentu Device vs Aksesoris utk satu SKU di Stock Monitoring.
+// 1) Bila SKU pernah terjual, pakai kategori dari data penjualan (S.dev). 2) Bila belum pernah terjual, tebak dari nama barang:
+//    harus mirip handphone/tablet (mis. 8/256GB, IPHONE, IPAD) DAN tidak mengandung kata aksesoris (CASE, COVER, TEMPERED, CHARGER, dst).
+//    Tanpa pengecualian ini, aksesoris bernama 'CASE IPHONE 15' dianggap Device sehingga brand aksesoris ikut muncul di filter Device.
+const STK_DEV_RX = /\d+\s*\/\s*\d+\s*GB|\b\d{1,2}\s*\/\s*(?:16|32|64|128|256|512|1024)\b|IPHONE|IPAD|SMARTPHONE/i;
+const STK_ACC_RX = /\b(CASE|CASES|CASING|SOFTCASE|HARDCASE|COVER|BUMPER|POUCH|TEMPERED|TEMPER|TG|SCREEN|PROTECTOR|ANTI\s*GORES|GARSKIN|SKIN|CHARGER|ADAPTER|ADAPTOR|CABLE|KABEL|HOLDER|POWER\s*BANK|POWERBANK|EARPHONE|EARBUDS|HEADSET|HEADPHONE|HANDSFREE|TWS|STRAP|LANYARD|BAND|STAND|MOUSE|KEYBOARD|SPEAKER|MAGSAFE|BATTERY|BATERAI|LCD|VOUCHER|PERDANA|STYLUS|SMARTWATCH|WATCH)\b/i;
+function stkIsDev(S, art, name){
+  if (S.dev && S.dev[art] !== undefined) return !!S.dev[art];
+  const n = String(name||'');
+  return STK_DEV_RX.test(n) && !STK_ACC_RX.test(n);
+}
 function stkData(){
   const f = state.rawFull; if (!f || !f.stock || !f.stock.rows.length) return null;
   const S = f.stock, c = stk(), raw = state.raw || f, end = f.date_max, start0 = f.date_min;
@@ -9016,8 +9104,19 @@ function stkData(){
   Object.keys(f.sapCodes||{}).forEach(function(d){ code2desc[f.sapCodes[d]] = d; });
   (raw.stores||[]).forEach(function(s){ if (!state.selectedStore || s.site_desc===state.selectedStore) scope[s.site_desc] = s.area||''; });
   const sold = {}, soldStoreD = {}, soldStoreA = {}, prevSold = {}, soldDev = {};
+  const _artName0 = {}, _brands = {};
+  S.rows.forEach(function(r){
+    _artName0[r[1]] = r[3];
+    if (!r[3]) return;
+    // Daftar brand mengikuti filter kategori: Device -> hanya brand handphone/tablet, Aksesoris & lain -> hanya brand non-device
+    if (c.cat && (c.cat==='D') !== stkIsDev(S, r[1], r[2])) return;
+    _brands[r[3]] = 1;
+  });
+  if (c.brand && !_brands[c.brand]) c.brand = ''; // brand terpilih tidak ada di kategori ini -> kembali ke Semua brand
+  const bsel = c.brand || ''; // filter brand (kosong = semua brand)
   const pEnd = addDaysISO(start,-1), pStart = addDaysISO(start,-days);
   S.sold.forEach(function(r){
+    if (bsel && _artName0[r[2]]!==bsel) return;
     if (c.win>0 && r[0]>=pStart && r[0]<=pEnd && (r[1] in scope)) prevSold[r[1]+'|'+r[2]] = (prevSold[r[1]+'|'+r[2]]||0)+r[3];
     if (r[0]<start || r[0]>end || !(r[1] in scope)) return;
     soldDev[r[1]+'|'+r[2]] = r[4];
@@ -9028,7 +9127,8 @@ function stkData(){
   S.rows.forEach(function(r){ _artName[r[1]] = [r[2], r[3]]; });
   S.rows.forEach(function(r){
     const d = code2desc[r[0]]; if (!d || !(d in scope)) return;
-    const dev = S.dev[r[1]] !== undefined ? S.dev[r[1]] : /\d+\s*\/\s*\d+\s*GB|\b\d{1,2}\s*\/\s*(?:16|32|64|128|256|512|1024)\b|IPHONE|IPAD|SMARTPHONE/i.test(r[2]);
+    if (bsel && r[3]!==bsel) return;
+    const dev = stkIsDev(S, r[1], r[2]);
     if (c.cat && (c.cat==='D') !== dev) return;
     const sd = sold[d+'|'+r[1]]||0;
     const _seen = (_stockKeys[d+'|'+r[1]] = 1);
@@ -9047,7 +9147,7 @@ function stkData(){
     if (c.cat && (c.cat==='D') !== !!dev) return;
     noStock.push({d:d, art:art, name:nm[0], brand:nm[1], qty:0, sold:sold[k], dev:!!dev, cat:'Supply Bottleneck'});
   });
-  return {S:S, days:days, start:start, end:end, items:items, stores:Object.keys(stores).map(function(k){return stores[k];}), arts:Object.keys(arts).map(function(k){return arts[k];}), scope:scope, noStock:noStock};
+  return {S:S, days:days, start:start, end:end, items:items, stores:Object.keys(stores).map(function(k){return stores[k];}), arts:Object.keys(arts).map(function(k){return arts[k];}), scope:scope, noStock:noStock, brands:Object.keys(_brands).sort(function(a,b){ return a.localeCompare(b); })};
 }
 function stkSorted(rows, defKey, getters){
   const s = stk().sort, k = s ? s.k : defKey, dir = s ? s.dir : -1, g = getters[k] || function(){return 0;};
@@ -9086,6 +9186,24 @@ function stkViewStore(D){
     return '<tr style="cursor:pointer;" onclick="stkPick(\''+encodeURIComponent(r.d)+'\')"><td>'+stkEsc(r.area)+'</td><td style="text-align:left;">'+stkEsc(r.d)+'</td><td>'+fmt(r.sku)+'</td><td>'+fmt(r.qD)+'</td><td style="text-align:right;font-weight:800;color:'+iD.c+';">'+(iD.dos==null?'–':(iD.dos>=100?'>99':pf(iD.dos)))+'</td><td style="text-align:center;"><span class="pill" style="color:'+iD.c+';border:1px solid '+iD.c+';min-width:64px;">'+iD.s+'</span></td><td>'+fmt(r.qA)+'</td><td style="text-align:right;color:'+iA.c+';font-weight:800;">'+(iA.dos==null?'–':(iA.dos>=100?'>99':pf(iA.dos)))+'</td><td style="font-weight:800;">'+fmt(r.qD+r.qA)+'</td>'+(cats.length?'<td style="text-align:left;">'+cats.map(function(n){ return (r.cc&&r.cc[n]) ? '<span class="pill" style="border:1px solid var(--green);color:var(--green);margin:1px 3px 1px 0;">'+stkEsc(n)+' <b>'+r.cc[n]+'</b></span>' : ''; }).join('')+'</td>':'')+'</tr>';
   }).join('');
   return chips+'<div class="stk-scroll"><table class="stk-tbl">'+stkTh(cols)+tb+'</table></div><div class="empty-note x-note">💡 Klik baris toko untuk melihat DOS per barang di toko itu.'+(cats.length?' Filter Category_Name aktif: angka stok/SKU/DOS hanya dari SKU pada kategori terpilih.':'')+'</div>';
+}
+// Komparasi Toko: kolom Toko A / B bisa diketik langsung (autocomplete); terpilih bila nama cocok persis, atau bila hanya satu toko yang cocok saat Enter / pindah kolom.
+function stkCmpIn(k, el, commit){
+  const c = stk(), v = el.value.trim(), D = stkData(); if (!D) return;
+  const names = Object.keys(D.scope);
+  let pick = null;
+  if (!v) pick = '';
+  else {
+    const ex = names.filter(function(n){ return n.toLowerCase()===v.toLowerCase(); });
+    if (ex.length) pick = ex[0];
+    else if (commit){
+      const ws = v.toLowerCase().split(/\s+/).filter(Boolean);
+      const m = names.filter(function(n){ const t=n.toLowerCase(); return ws.every(function(w){ return t.indexOf(w)>=0; }); });
+      if (m.length===1) pick = m[0];
+    }
+  }
+  if (pick===null || pick===c[k]) return;
+  stkSet(k, pick);
 }
 function stkPick(enc){ const c=stk(); c.store=decodeURIComponent(enc); c.view='dos'; c.sort=null; c.all=false; render(); }
 function stkViewDos(D){
@@ -9135,18 +9253,27 @@ function stkCatDropdown(D){
 function stkViewCmp(D){
   const c = stk(), q = c.cq.toLowerCase().split(/\s+/).filter(Boolean), names = Object.keys(D.scope).sort();
   const hit = function(r){ const t=(r.name+' '+r.brand).toLowerCase(); return q.every(function(w){ return t.indexOf(w)>=0; }); };
-  const opt = function(v){ return '<option value="">'+(v?'':'— semua toko —')+'</option>'+names.map(function(n){ return '<option value="'+stkEsc(n)+'"'+(n===v?' selected':'')+'>'+stkEsc(n)+'</option>'; }).join(''); };
-  const bar = '<div class="stk-bar"><input class="stk-in" data-focuskey="stkcq" value="'+stkEsc(c.cq)+'" placeholder="Cari barang/model, mis. iphone 17 / A6X 6/256" oninput="stkIn(\'cq\',this)" style="min-width:240px;">'
-    +'<select class="stk-in" onchange="stkSet(\'a\',this.value)">'+opt(c.a)+'</select><span style="color:var(--muted);">vs</span><select class="stk-in" onchange="stkSet(\'b\',this.value)">'+opt(c.b)+'</select></div>';
+  c.cs = c.cs||[];
+  const csel = c.cs.filter(function(n){ return n in D.scope; });
+  const chips = csel.length ? '<div class="stk-chips" style="margin:4px 0 8px;">'+csel.map(function(n){ return '<a href="#" class="stk-chip" title="Klik untuk hapus" onclick="stkCsToggle(\''+encodeURIComponent(n)+'\');return false;">'+stkEsc(n)+' <span style="color:var(--red);padding-right:6px;">✕</span></a>'; }).join('')+'</div>' : '';
+  const bar = '<div class="stk-bar"><input class="stk-in" data-focuskey="stkcq" value="'+stkEsc(c.cq)+'" placeholder="Cari barang/model, mis. iphone 17 / A6X 6/256" oninput="stkIn(\'cq\',this)" style="min-width:240px;">'+stkCsDropdown(D)+'</div>'+chips;
   const items = stkItems(D).filter(function(r){ return !q.length || hit(r); });
-  if (!q.length && !(c.a && c.b)) return bar+'<div class="empty-note x-note">Ketik nama barang/model untuk membandingkan stok antar toko, atau pilih Toko A dan Toko B untuk membandingkan dua toko sekaligus.</div>';
-  if (c.a && c.b){
+  if (!q.length && csel.length<2) return bar+'<div class="empty-note x-note">Ketik nama barang/model untuk membandingkan stok antar toko, atau klik <b>Pilih toko</b> lalu centang toko yang ingin dibandingkan (dua, tiga, atau sebanyak apa pun, tanpa batas).</div>';
+  if (csel.length>=2){
     const m = {};
-    items.forEach(function(r){ if (r.d!==c.a && r.d!==c.b) return; const o = m[r.art] || (m[r.art] = {name:r.name, a:0, b:0, sa:0, sb:0}); if (r.d===c.a){ o.a += r.qty; o.sa += r.sold; } else { o.b += r.qty; o.sb += r.sold; } });
-    const rows = Object.keys(m).map(function(k){ return m[k]; }).sort(function(x,y){ return Math.abs(y.a-y.b)-Math.abs(x.a-x.b); }), shown = c.all ? rows.length : 150;
-    const tb = rows.slice(0,shown).map(function(r){ const ia=stkInfo(r.a,r.sa,D.days), ib=stkInfo(r.b,r.sb,D.days), df=r.a-r.b;
-      return '<tr><td style="text-align:left;">'+stkEsc(r.name)+'</td><td>'+fmt(r.a)+'</td><td style="color:'+ia.c+';font-weight:800;">'+(ia.dos==null?'–':pf(ia.dos))+'</td><td>'+fmt(r.b)+'</td><td style="color:'+ib.c+';font-weight:800;">'+(ib.dos==null?'–':pf(ib.dos))+'</td><td style="font-weight:800;color:'+(df>0?'var(--green)':df<0?'var(--red)':'var(--muted)')+';">'+(df>0?'+':'')+df+'</td></tr>'; }).join('');
-    return bar+'<div class="stk-scroll"><table class="stk-tbl"><tr><th style="text-align:left;">Barang</th><th>Stok A</th><th>DOS A</th><th>Stok B</th><th>DOS B</th><th>Selisih (A−B)</th></tr>'+tb+'</table></div>'+stkMore(rows.length, shown)+'<div class="empty-note x-note">A: '+stkEsc(c.a)+' · B: '+stkEsc(c.b)+'. Selisih positif = A lebih banyak.</div>';
+    items.forEach(function(r){ if (csel.indexOf(r.d)<0) return; const o = m[r.art] || (m[r.art] = {name:r.name, q:{}, s:{}}); o.q[r.d] = (o.q[r.d]||0)+r.qty; o.s[r.d] = (o.s[r.d]||0)+r.sold; });
+    const rows = Object.keys(m).map(function(k){ const o=m[k]; const qs=csel.map(function(n){ return o.q[n]||0; }); o.tot=qs.reduce(function(a,b){ return a+b; },0); o.spread=Math.max.apply(null,qs)-Math.min.apply(null,qs); return o; })
+      .sort(function(x,y){ return (y.spread-x.spread)||(y.tot-x.tot); });
+    const shown = c.all ? rows.length : 150;
+    const tb = rows.slice(0,shown).map(function(r){
+      const cells = csel.map(function(n){ const qv=r.q[n]||0, i=stkInfo(qv, r.s[n]||0, D.days); return '<td>'+fmt(qv)+'</td><td style="color:'+i.c+';font-weight:800;">'+(i.dos==null?'–':(i.dos>=100?'>99':pf(i.dos)))+'</td>'; }).join('');
+      return '<tr><td class="cmp-name" style="text-align:left;">'+stkEsc(r.name)+'</td>'+cells+'<td style="font-weight:800;">'+fmt(r.tot)+'</td><td style="font-weight:800;color:'+(r.spread>0?'var(--yellow)':'var(--muted)')+';">'+fmt(r.spread)+'</td></tr>'; }).join('');
+    const totQ = {}, totS = {}; rows.forEach(function(r){ csel.forEach(function(n){ totQ[n]=(totQ[n]||0)+(r.q[n]||0); totS[n]=(totS[n]||0)+(r.s[n]||0); }); });
+    const grand = csel.reduce(function(a,n){ return a+(totQ[n]||0); },0);
+    const trow = '<tr style="font-weight:800;"><td class="cmp-name" style="text-align:left;">TOTAL ('+rows.length+' barang)</td>'+csel.map(function(n){ const i=stkInfo(totQ[n]||0,totS[n]||0,D.days); return '<td>'+fmt(totQ[n]||0)+'</td><td style="color:'+i.c+';">'+(i.dos==null?'–':(i.dos>=100?'>99':pf(i.dos)))+'</td>'; }).join('')+'<td>'+fmt(grand)+'</td><td></td></tr>';
+    const head1 = '<tr class="cmp-h1"><th rowspan="2" class="cmp-fix" style="text-align:left;position:sticky;left:0;background:var(--sub);">Barang</th>'+csel.map(function(n){ return '<th colspan="2" style="min-width:150px;">'+stkEsc(n)+'</th>'; }).join('')+'<th rowspan="2" class="cmp-fix">Total</th><th rowspan="2" class="cmp-fix">Selisih<br>(maks−min)</th></tr>';
+    const head2 = '<tr class="cmp-h2">'+csel.map(function(){ return '<th>Stok</th><th>DOS</th>'; }).join('')+'</tr>';
+    return bar+'<div class="stk-scroll"><table class="stk-tbl">'+head1+head2+tb+trow+'</table></div>'+stkMore(rows.length, shown)+'<div class="empty-note x-note">Membandingkan '+csel.length+' toko berdampingan. Diurutkan dari selisih stok terbesar antar toko (kandidat transfer). Selisih = stok terbanyak − stok tersedikit di antara toko terpilih. Geser tabel ke samping bila toko banyak.</div>';
   }
   const m = {};
   items.forEach(function(r){ const o = m[r.d] || (m[r.d] = {d:r.d, area:D.scope[r.d], qty:0, sold:0}); o.qty += r.qty; o.sold += r.sold; });
@@ -9171,7 +9298,7 @@ function renderStockCard(d){
     const slow = D.arts.filter(function(r){ return stkInfo(r.qty,r.sold,D.days).s==='Slow'; }).length;
     const kp = function(l,v,col){ return '<div class="stk-kpi"><div class="stk-kl">'+l+'</div><div class="stk-kv"'+(col?' style="color:'+col+'"':'')+'>'+v+'</div></div>'; };
     const sel = function(k,opts,v){ return '<select class="stk-in" onchange="stkSet(\''+k+'\',this.value===\'\'?\'\':(isNaN(this.value)?this.value:+this.value))">'+opts.map(function(o){ return '<option value="'+o[0]+'"'+(String(o[0])===String(v)?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select>'; };
-    const ctl = '<div class="stk-bar">'+sel('win',[[7,'Jual 7 hari'],[14,'Jual 14 hari'],[30,'Jual 30 hari'],[0,'Semua data']],c.win)+sel('cat',[['','Semua kategori'],['D','Device'],['A','Aksesoris & lain']],c.cat)
+    const ctl = '<div class="stk-bar">'+sel('brand',[['','Semua brand']].concat(D.brands.map(function(b){ return [stkEsc(b), stkEsc(b)]; })),stkEsc(c.brand||''))+sel('cat',[['','Semua kategori'],['D','Device'],['A','Aksesoris & lain']],c.cat)
       +(c.view==='dos'?sel('st',[['','Semua status'],['KH','Kritis + Habis'],['Habis','Habis'],['Kritis','Kritis'],['Sehat','Sehat'],['Berlebih','Berlebih'],['Slow','Slow'],['Tak bergerak','Tak bergerak']],c.st):'')
       +(c.view==='store'?'<input class="stk-in" data-focuskey="stkiq" value="'+stkEsc(c.iq)+'" placeholder="🔎 Cari barang / brand" oninput="stkIn(\'iq\',this)">':'')+(c.view!=='cmp'?'<input class="stk-in" data-focuskey="stkq" value="'+stkEsc(c.q)+'" placeholder="Cari '+(c.view==='store'?'toko / area':'barang / brand')+'" oninput="stkIn(\'q\',this)">':'')+'</div>';
     body = '<div class="stk-kpis">'+kp('Total Stok',fmt(qD+qA)+' unit')+kp('Toko / SKU',D.stores.length+' / '+fmt(D.arts.length))+kp('DOS Device',iD.dos==null?'–':pf(iD.dos)+' hr',iD.c)+kp('DOS Aksesoris',iA.dos==null?'–':pf(iA.dos)+' hr',iA.c)+kp('SKU Kritis / Slow','<span onclick="stkKpiStatus(\'KH\')" title="Klik untuk lihat daftar SKU Kritis" style="cursor:pointer;text-decoration:underline dotted;">'+kritis+'</span> / <span onclick="stkKpiStatus(\'Slow\')" title="Klik untuk lihat daftar SKU Slow" style="cursor:pointer;text-decoration:underline dotted;color:var(--blue);">'+slow+'</span>',kritis?'var(--red)':null)+'</div>'
