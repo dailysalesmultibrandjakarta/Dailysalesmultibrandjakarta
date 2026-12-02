@@ -1642,8 +1642,8 @@ function findHeaderRowIndex(rows, markerFirstCell, maxScan){
 // detail per brand di kartu "OMZET PER BRAND (Device)" - namanya di file export bisa macam-macam
 // tergantung sumber data POS, jadi dicoba beberapa alias umum; kalau tidak ada satupun yang cocok,
 // rincian per tipe cukup ditampilkan sebagai "kolom tipe barang belum ada di Master Data".
-// STOCK MONITORING hanya tampil di dashboard asli (dibuka dari file lokal / localhost). Saat di-upload ke GitHub Pages (https), slide & data Stock disembunyikan/tidak dibaca.
-const STOCK_ALLOWED = (location.protocol==='file:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname));
+// STOCK MONITORING tampil di semua mode: file lokal, localhost, maupun GitHub Pages (https). Sheet "Stock" di Master Data ikut dibaca.
+const STOCK_ALLOWED = true;
 const ITEM_NAME_ALIASES = ['item_name','item_desc','item_description','article_description','article_desc','article_name','nama_barang','nama_item','tipe','type_name','type','nama_tipe','nama_model','model','model_name','product_name','item_type','deskripsi','description','material_desc','material_description'];
 const INVOICE_ALIASES = ['pos_number','pos number','invoice_no','invoice no','invoice','invoice_number','no_invoice','no invoice','no_nota','no nota','nota','nomor_nota','bill_no','bill no','billing_no','bill_number','receipt_no','receipt no','receipt','trx_no','trx no','transaction_no','transaction_id','transaction no','order_no','order no','order_number','order_id','so_no','so no','sales_order','sales_order_no','doc_no','doc no','document_no','document_number','no_transaksi','no transaksi','nomor_transaksi','pos_no'];
 // Alias nama toko: beberapa nama di data/Target dianggap SATU toko yang sama.
@@ -9185,7 +9185,7 @@ function renderStockCard(d){
    Sumber: Excel "By Payment" (Site | Site Desc. | POS Number / Order Number | Transaction Date | Main Issuer Desc. | Amount main Issuer).
    Dimuat dari: (1) file By_payment_all_store.xlsx di folder yang sama (auto), (2) tombol Upload Payment (mode admin),
    (3) sheet "By Payment" di dalam Master Data (SUMBER UTAMA: update harian cukup di Excel Master Data), (4) cadangan yang ditanam di file ini (BAKED_PAY).
-   Filter Area / Channel / Toko di header dashboard ikut berlaku; rentang tanggal payment diatur di kartu ini sendiri. */
+   Filter Area / Channel / Toko DAN rentang tanggal (Dari - Sampai) di header dashboard ikut berlaku, sama seperti slide lain. */
 const PAY_FILE = 'By_payment_all_store.xlsx';
 const PAY_GROUPS = [
   {k:'qris',   s:'QRIS',            t:'QRIS',                                c:'#38BDF8'},
@@ -9342,10 +9342,14 @@ function payStoreList(){ // toko di data payment yang lolos filter header (untuk
   });
   return out.sort(function(a,b){ return a.localeCompare(b); });
 }
+function payRange(){ // rentang tanggal payment = rentang tanggal header dashboard (state.dateFrom - state.dateTo); kosong -> seluruh data payment
+  const P = payPrep();
+  return {from: state.dateFrom || (P?P.min:''), to: state.dateTo || (P?P.max:'')};
+}
 function payRows(){
   const P = payPrep(); if (!P) return [];
   const f = state.rawFull, c2n = payCodeNames(), scope = payScopeSet();
-  const from = payS.from || P.min, to = payS.to || P.max;
+  const rg = payRange(), from = rg.from, to = rg.to;
   const sig = [P.R.rows.length, from, to, payS.noOther?1:0, payS.store, state.selectedArea, (state.selectedChains||[]).join(','), state.selectedStore, f?(f.stores||[]).length:0].join('|');
   if (payS.memo && payS.memo.R===P.R && payS.memo.sig===sig) return payS.memo.rows;
   const out = [];
@@ -9689,7 +9693,7 @@ function payViewTradeIn(A, rows){
     if (r.g!=='tradein') return;
     const x = T[r.nm] || (T[r.nm] = {q:0, v:0}); x.q++; x.v += r.a;
   });
-  const from = payS.from || P.min, to = payS.to || P.max;
+  const rg = payRange(), from = rg.from, to = rg.to;
   const hasDev = !!(f && f.records && f.records.length), dev = {};
   if (hasDev) f.records.forEach(function(r){
     if (r[2]!=='Device' || r[0]<from || r[0]>to) return;
@@ -9974,7 +9978,7 @@ function renderPaymentCard(d){
       : 'Isi sheet <b>By Payment</b> di Master Data (atau letakkan file <b>'+PAY_FILE+'</b> di folder yang sama dengan dashboard).')+'</div>';
     return '<div class="card'+(state.collapsed[key]?' collapsed':'')+'">'+sectionTitleWithToggle(key,'💳 PAYMENT ANALYSIS',upl)+collapsibleBody(key,body)+'</div>';
   }
-  const stores = payStoreList();
+  const stores = payStoreList(), PR = payRange();
   if (payS.store && stores.indexOf(payS.store)<0) payS.store = '';
   const rows = payRows(), A = payAgg(rows);
   const tabs = [['sum','📊 Ringkasan'],['stores','🏬 Per Toko'],['tradein','🔄 Trade In'],['cnp','🛍️ Click&Pickup'],['brand','🏷️ By Brand']].map(function(t){
@@ -9983,7 +9987,7 @@ function renderPaymentCard(d){
   const sel = function(k, opts, v){ return '<select class="stk-in" onchange="paySet(\''+k+'\',this.value)">'+opts.map(function(o){ return '<option value="'+payEsc(o[0])+'"'+(o[0]===v?' selected':'')+'>'+payEsc(o[1])+'</option>'; }).join('')+'</select>'; };
   const dt = function(k, v){ return '<input class="stk-in" type="date" value="'+(v||'')+'" min="'+P.min+'" max="'+P.max+'" onchange="paySet(\''+k+'\',this.value)">'; };
   const ctl = '<div class="stk-bar">'+tabs+'</div><div class="stk-bar">'
-    +'<span style="font-size:11px;color:var(--muted);">Dari</span>'+dt('from', payS.from||P.min)+'<span style="font-size:11px;color:var(--muted);">Sampai</span>'+dt('to', payS.to||P.max)
+    +'<span class="pay-chip" title="Ubah lewat kolom Dari / Sampai di header dashboard">📅 Mengikuti periode dashboard: '+payEsc(formatDateLabelShort(PR.from))+' – '+payEsc(formatDateLabelShort(PR.to))+'</span>'
     +(state.selectedStore ? '' : sel('store', [['','Semua toko ('+stores.length+')']].concat(stores.map(function(s){ return [s,s]; })), payS.store))
     +(payS.view==='stores' ? sel('mode', [['pct','Tampil: % komposisi'],['val','Tampil: Rp juta'],['nota','Tampil: jumlah nota']], payS.mode) : '')
     +(payS.view==='brand' ? sel('mode', [['pct','Tampil: % komposisi'],['val','Tampil: Rp juta']], payS.mode==='nota'?'pct':payS.mode) : '')
@@ -9998,7 +10002,7 @@ function renderPaymentCard(d){
   let main;
   if (!rows.length) main = '<div class="pay-note">Tidak ada transaksi payment pada filter ini.'+(scopeBits.length?' Pastikan kode/nama toko di file payment sama dengan Master Data.':'')+'</div>';
   else main = payS.view==='stores' ? payViewStores(A) : payS.view==='tradein' ? payViewTradeIn(A, rows) : payS.view==='cnp' ? payViewCnp(A, rows) : payS.view==='brand' ? payViewBrand(A, rows) : payS.view==='meth' ? payViewMeth(A) : payViewSum(A);
-  const src = '<div class="pay-note">Sumber: <b>'+payEsc(P.R.file||PAY_FILE)+'</b> · '+payEsc(formatDateLabelShort(payS.from||P.min))+' – '+payEsc(formatDateLabelShort(payS.to||P.max))+' · '+fmt(rows.length)+' baris payment. Nota dihitung unik per nomor POS (satu nota bisa dibayar dengan beberapa metode, jadi jumlah nota per jenis bisa lebih besar dari total nota).</div>';
+  const src = '<div class="pay-note">Sumber: <b>'+payEsc(P.R.file||PAY_FILE)+'</b> · '+payEsc(formatDateLabelShort(PR.from))+' – '+payEsc(formatDateLabelShort(PR.to))+' · '+fmt(rows.length)+' baris payment. Nota dihitung unik per nomor POS (satu nota bisa dibayar dengan beberapa metode, jadi jumlah nota per jenis bisa lebih besar dari total nota).</div>';
   body = ctl+(chips?'<div class="stk-bar">'+chips+'</div>':'')+main+src;
   return '<div class="card'+(state.collapsed[key]?' collapsed':'')+'">'+sectionTitleWithToggle(key,'💳 PAYMENT ANALYSIS')+collapsibleBody(key,body)+'</div>';
 }
