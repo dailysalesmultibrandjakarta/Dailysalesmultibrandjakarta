@@ -2354,6 +2354,8 @@ async function autoLoadMaster(){
     const resp = await fetch(AUTO_MASTER_FILE + '?v=' + Date.now(), {cache:'no-store'});
     if (!resp.ok) return;               // file tidak ada -> tetap bisa upload manual
     const buf = await resp.arrayBuffer();
+    try{ busyShow('Membaca master data...'); }catch(e){}
+    await new Promise(function(r){ setTimeout(r, 80); }); // beri waktu browser (Safari/iPhone) menggambar halaman dulu sebelum parsing berat
     const wb = XLSX.read(fixZip64Local(new Uint8Array(buf)), {type:'array'});
     try{ payTryWb(wb, AUTO_MASTER_FILE, true); }catch(e){}
     const parsed = parseWorkbook(wb, AUTO_MASTER_FILE);
@@ -2377,6 +2379,7 @@ async function autoLoadMaster(){
     if (!/[?&]admin(=|&|$)/.test(location.search)){ state.locked = true; state.editing = false; }
     render();
   }catch(err){ console.warn('Auto-load gagal:', err); }
+  finally{ try{ busyHide(); }catch(e){} }
 }
 /* Auto-load dimatikan supaya dashboard mulai dari 0 data. Ubah ke true bila ingin file master di folder yang sama dibaca otomatis lagi. */
 const AUTO_LOAD_MASTER = true;
@@ -3273,6 +3276,8 @@ const CHAIN_RULES = [
 // Racing kategori (Operator & Boltech) di slide PENCAPAIAN BY KATEGORI: toko channel Erablue, Operator & JB tidak ikut racing -> di-take out.
 const RACING_EXCLUDE_CHAINS = ['ERABLUE','OPERATOR','JB'];
 function racingStoreExcluded(name){ return RACING_EXCLUDE_CHAINS.indexOf(chainOfStore(name))>=0; }
+// Racing Apple: hanya toko iBox & Erafone (JB, Erablue & OS tidak ikut)
+function racingStoreExcludedFor(item, name){ return racingStoreExcluded(name) || !!(item && item.allCats && chainOfStore(name)==='OS'); }
 const CHAIN_OTHER = 'JB'; // toko yang tidak cocok aturan mana pun digabung ke JB
 const _chainCache = {};
 function chainOfStore(name){
@@ -6416,7 +6421,7 @@ function renderCategoryTop(d){
 const PUMPKIN_TIERS = [{max:80, rate:1.5}, {max:100, rate:3}, {max:120, rate:5}, {max:Infinity, rate:8}];
 function rcIncInfo(d, store){
   const rc = state.raw && state.raw.racing;
-  const t = rc && ((rc.stores[store.site_desc] || rc.stores[store.site_code] || {}).boltech || {}).v || 0;
+  const t = rc && (racingStoreTarget(store.site_desc, store.site_code).boltech || {}).v || 0;
   const proj = isProjectionMode();
   const target = t * (proj ? 1 : ((d.periodCalDays||1)/(d.dim||1)));
   const f = (proj && d.distinctDays>0) ? d.dim/d.distinctDays : 1;
@@ -6652,7 +6657,7 @@ function opRacingSheetTarget(code, groupKey){
   const k = OP_GROUP_TO_RACING_KEY[groupKey]; if (!k) return 0;
   const st = ((state.raw.stores)||[]).find(function(x){ return x.site_code===code || x.site_desc===code; });
   const nm = st ? st.site_desc : code;
-  const t = (rc.stores[nm] || rc.stores[code] || {})[k];
+  const t = racingStoreTarget(nm, code)[k];
   return t ? (Number(t.v)||0) : 0;
 }
 function renderCategoryOperator(d){
@@ -7843,6 +7848,35 @@ const RACING_CAT_KEY = {'Repair Contract':'boltech'};
 // Target & periode brand lain dibaca dari sheet Target Racing bila ada (baris periode + kolom VALUE/QTY dengan nama brand itu);
 // bila belum ada, popup tetap menampilkan capaian aktual (identik dengan Pencapaian by Store) + petunjuk mengisi sheet.
 const RACING_DYN_LABELS = {}; // key 'b_<BRAND>' -> label tampilan (diisi saat popup brand dirender)
+/* Cari target racing per toko dengan 3 tingkat pencocokan, supaya beda penulisan nama toko antara sheet Target Racing dan Master Data
+   tidak membuat target hilang: (1) nama persis / kode, (2) nama dinormalkan (huruf besar, tanpa spasi/tanda baca, MALL=MAL),
+   (3) kode SAP toko (dari kolom site_code Master Data / sheet By Area). */
+const _rcIdxCache = new WeakMap();
+function racingNormName(n){ return String(n==null?'':n).toUpperCase().replace(/\bMALL\b/g,'MAL').replace(/[^A-Z0-9]/g,''); }
+function racingStoreTarget(name, code){
+  const rc = state.raw && state.raw.racing; if (!rc) return {};
+  let ix = _rcIdxCache.get(rc);
+  if (!ix){
+    // Satu target toko dipakai SATU baris toko saja (pemilik): nama persis bila toko itu punya transaksi; kalau tidak, toko ber-transaksi
+    // yang namanya cocok setelah dinormalkan / kodenya sama; kalau tidak ada, nama persis (toko tanpa transaksi) agar total tidak dobel.
+    const full = state.rawFull || state.raw;
+    const tx = new Set((full.records||[]).map(function(r){ return r[1]; }));
+    const names = new Set(tx); (full.stores||[]).forEach(function(x){ if (x && x.site_desc) names.add(x.site_desc); });
+    const byN = {}, byC = {};
+    tx.forEach(function(n){ (byN[racingNormName(n)] = byN[racingNormName(n)] || []).push(n); const c = sapCodeOf(n); if (c && c!=='-') (byC[c] = byC[c] || []).push(n); });
+    ix = {owner:{}};
+    Object.keys(rc.stores).forEach(function(k){
+      let o = tx.has(k) ? k : null;
+      if (!o){ const c = sapCodeOf(k); const cand = (byN[racingNormName(k)] || []).concat((c && c!=='-') ? (byC[c]||[]) : []); if (cand.length) o = cand[0]; }
+      if (!o) o = k;
+      if (!ix.owner[o]) ix.owner[o] = k;
+    });
+    _rcIdxCache.set(rc, ix);
+  }
+  const k = ix.owner[name];
+  return k ? rc.stores[k] : {};
+}
+function racingScopeWord(item){ return (item && item.allCats) ? 'seluruh produk (iPhone, iPad, MacBook, Apple Watch, AirPods & Apple Accs Original) brand ' : 'Device brand '; }
 function racingBrandKey(bk){ bk = normalizeBrandKey(bk); return !bk ? null : (bk==='OPPO' ? 'oppo' : (bk==='VIVO' ? 'vivo' : 'b_'+bk)); }
 function racingGetItem(key){
   const fixed = RACING_ITEMS.find(x=>x.key===key);
@@ -7850,7 +7884,7 @@ function racingGetItem(key){
   if (typeof key==='string' && key.indexOf('b_')===0){
     const bk = key.slice(2);
     const lbl = RACING_DYN_LABELS[key] || (bk.charAt(0)+bk.slice(1).toLowerCase());
-    return {key:key, label:lbl, group:'brand', cat:'Device', brand:bk, dynamic:true};
+    return {key:key, label:lbl, group:'brand', cat:'Device', brand:bk, dynamic:true, allCats:(bk==='APPLE')}; // Racing Apple: semua produk Apple (iPhone, iPad, MacBook, Watch, AirPods, Accs Original), bukan hanya Device
   }
   return null;
 }
@@ -7907,7 +7941,7 @@ function racingOpVal(r){ return (r[2]==='Operator' && operatorBrandLabel(r[3])==
 function racingVal(r){ return (r[9]!==undefined && r[9]!==null && isFinite(Number(r[9]))) ? Number(r[9]) : r[5]; }
 function racingBrandVal(r){ return (r[8]!==undefined && r[8]!==null && isFinite(Number(r[8]))) ? Number(r[8]) : r[5]; } // Racing semua brand (Device) = kolom total_nett_amount_with_tax (record index 8, termasuk pajak); fallback exc_tax (index 5)
 function racingMatch(item, r){ // r = [tanggal, toko, kategori, brand, qty, omzet, sales, tipe]
-  if (r[2]!==item.cat) return false;
+  if (r[2]!==item.cat && !item.allCats) return false;
   if (item.key==='oppo') return normalizeBrandKey(r[3])==='OPPO';
   if (item.auto) return normalizeBrandKey(r[3])===item.brand && item.model.test(String(r[7]==null?'':r[7])); // racing model otomatis (mis. Vivo V80 Lite): semua varian warna/memori, baris PO ikut dihitung
   if (item.key==='vivo') return normalizeBrandKey(r[3])==='VIVO' && !r[10]; // baris PO (Ket PO = PO) tidak dihitung, sama dengan laporan
@@ -7923,7 +7957,7 @@ function racingMatch(item, r){ // r = [tanggal, toko, kategori, brand, qty, omze
 // Parse sheet "Target Racing": blok PERIODE RACING + blok TARGET RACING PER TOKO (VALUE & QTY).
 function parseRacingSheet(trows){
   for (let i=RACING_ITEMS.length-1;i>=0;i--){ if (RACING_ITEMS[i].auto) RACING_ITEMS.splice(i,1); } // item model otomatis dibangun ulang dari sheet setiap kali file di-upload
-  const out = {periods:{}, area:{}, stores:{}, samTier:{stores:{}, estDays:null}, samSummit:{stores:{}, area:0}, samA:{stores:{}, area:0}};
+  const out = {periods:{}, area:{}, stores:{}, notes:{}, samTier:{stores:{}, estDays:null}, samSummit:{stores:{}, area:0}, samA:{stores:{}, area:0}};
   const norm = v => String(v==null?'':v).trim().toUpperCase();
   let pIdx=-1, tIdx=-1;
   trows.forEach((row,i)=>{
@@ -7997,6 +8031,27 @@ function parseRacingSheet(trows){
       });
     }
   }
+  /* Mekanisme / T&C / reward tiap racing: blok teks di kolom A sheet Target Racing yang diawali judul HURUF BESAR "<BRAND/SERI> RACING ..."
+     (mis. "APPLE RACING 1 DESEMBER 2026 - ..."), berlanjut sampai judul berikutnya atau 2 baris kosong. Tampil otomatis di popup racing terkait. */
+  (function(){
+    const brandWords = RACING_KNOWN_BRANDS.concat(['INDOSAT','TELKOMSEL','BOLTECH','XL']);
+    let curKey = null, blanks = 0;
+    trows.forEach(function(row, i){
+      const t = String(row && row[0]!=null ? row[0] : '').trim();
+      if (tIdx>=0 && i<=tIdx+2){ return; }
+      if (!t){ if (curKey && ++blanks>=2) curKey = null; return; }
+      blanks = 0;
+      const m = (t===t.toUpperCase()) ? /^(.{2,60}?)\s+RACING\b/.exec(t) : null;
+      if (m && !/^TARGET\b/.test(m[1]) && brandWords.some(function(b){ return new RegExp('(^|[^A-Z0-9])'+b+'([^A-Z0-9]|$)').test(m[1]); })){
+        const k = racingKeyFromName(m[1]);
+        if (k){ curKey = k; const o = out.notes[k] = out.notes[k] || {titles:[], lines:[]}; o.titles.push(t); return; }
+      }
+      if (curKey){
+        if (/^PARAMETER$/i.test(t) || /^HARI ESTIMASI/i.test(t)) return; // parameter angka Samsung dibaca terpisah
+        out.notes[curKey].lines.push({t:t, h:(t===t.toUpperCase() && t.length<110 && !/^\d+\./.test(t))});
+      }
+    });
+  })();
   trows.forEach(row=>{ // HARI ESTIMASI racing Samsung (pembagi proyeksi)
     if (row && norm(row[0]).indexOf('HARI ESTIMASI')===0){ const n = Number(row[1]); if (isFinite(n) && n>0) out.samTier.estDays = n; }
   });
@@ -8074,7 +8129,7 @@ function racingCompute(key, d){
   const elapsed = sameAsStore ? d.distinctDays : (asOf<start ? 0 : calendarDaysInclusive(start, asOf));
   const remain = Math.max(0, totalDays-elapsed);
   const factor = sameAsStore ? (isProjectionMode() && d.distinctDays>0 ? d.dim/d.distinctDays : 1) : ((hasPeriod && elapsed>0) ? totalDays/elapsed : 0);
-  const stores = (d.stores||[]).filter(s=>!racingStoreExcluded(s.site_desc) || (item.auto && (function(){ const t = (rc.stores[s.site_desc] || rc.stores[s.site_code] || {})[key] || {}; return (t.q>0 || t.pu>0); })())).sort((a,b)=>String(a.site_desc).localeCompare(String(b.site_desc),'id')); // Racing brand, Operator & Boltech: toko channel Erablue/Operator/JB tidak ikut racing (di-take out)
+  const stores = (d.stores||[]).filter(s=>!racingStoreExcludedFor(item, s.site_desc) || (item.auto && (function(){ const t = racingStoreTarget(s.site_desc, s.site_code)[key] || {}; return (t.q>0 || t.pu>0); })())).sort((a,b)=>String(a.site_desc).localeCompare(String(b.site_desc),'id')); // Racing brand, Operator & Boltech: toko channel Erablue/Operator/JB tidak ikut racing (di-take out)
   const byCode = {}; const agg = {};
   stores.forEach(s=>{ byCode[s.site_code]=s; byCode[s.site_desc]=s; agg[s.site_code]={v:0,q:0}; });
   const srcRecs = sameAsStore ? (d.filtered||[]) : (raw.records||[]);
@@ -8087,7 +8142,7 @@ function racingCompute(key, d){
   // Target racing = bulanan penuh (seperti target by Store); bila mode minggu/hari, diprorata sama seperti by Store
   const tScale = (sameAsStore && !isProjectionMode()) ? ((d.periodCalDays||1)/(d.dim||1)) : 1;
   const rows = stores.map(s=>{
-    const t = (rc.stores[s.site_desc] || rc.stores[s.site_code] || {})[key] || {v:0,q:0};
+    const t = racingStoreTarget(s.site_desc, s.site_code)[key] || {v:0,q:0};
     return {code:s.site_code, name:s.site_desc, tv:(t.v||0)*tScale, tq:(t.q||0)*tScale, av:agg[s.site_code].v, aq:agg[s.site_code].q};
   });
   const sumStoreTv = rows.reduce((a,r)=>a+r.tv,0), sumStoreTq = rows.reduce((a,r)=>a+r.tq,0);
@@ -8105,6 +8160,14 @@ function racingCompute(key, d){
 // Tampilan racing Oppo/Vivo = SAMA dengan popup "Pencapaian <Brand> - by Store" (SAP CODE | STORE NAME | TARGET |
 // MTD qty/value | EST qty/value | GAP | %), klik toko -> Tipe Terjual. Bedanya: periode & target diambil dari sheet
 // "Target Racing". Bila target QTY diisi, tiga kolom tambahan (TARGET QTY | GAP QTY | % QTY) muncul di kanan.
+function racingNotesHtml(key){
+  const rc = state.raw && state.raw.racing, n = rc && rc.notes && rc.notes[key];
+  if (!n || !n.lines.length) return '';
+  const item = racingGetItem(key);
+  return '<details class="cat-hint" style="margin:4px 0 8px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;"><summary style="cursor:pointer;font-weight:800;">\uD83D\uDCCB Mekanisme, Ketentuan &amp; Reward Racing '+escapeHtml(item?item.label:key)+' <span style="font-weight:500;opacity:.7;">(dari sheet Target Racing)</span></summary>'
+    +'<div style="margin-top:6px;font-size:11px;line-height:1.55;">'+(n.titles||[]).map(function(t){ return '<div style="font-weight:800;margin-bottom:4px;">'+escapeHtml(t)+'</div>'; }).join('')
+    +n.lines.map(function(l){ return '<div'+(l.h?' style="font-weight:800;margin-top:6px;"':'')+'>'+escapeHtml(l.t)+'</div>'; }).join('')+'</div></details>';
+}
 function toggleRacingRetur(){ state.racingNetRetur = !state.racingNetRetur; render(); }
 function selectRacingRow(code){ state.racingSel = (state.racingSel===code) ? null : code; state.racingSub = 'ero'; render(); }
 function racingBrandTable(d, c){
@@ -8596,15 +8659,15 @@ function renderRacingPopup(d, optKey, opts){
   }
   const back = state.racingFromBrand ? '<span class="x cap-hide" style="border:1px solid var(--border);" onclick="backFromRacing()" title="Kembali ke Pencapaian by Store">⬅ Pencapaian</span>' : (state.racingFrom ? '<span class="x cap-hide" style="border:1px solid var(--border);" onclick="backFromRacing()" title="Kembali ke rincian kategori">⬅ Rincian</span>' : '');
   const note = '*Aktual dihitung dari Master Data pada <b>periode racing</b> (tidak terpengaruh filter tanggal dashboard)'
-    +(item.group==='brand' ? ', hanya penjualan kategori Device brand '+escapeHtml(item.label) : (item.group==='operator' ? ', kategori Operator provider '+escapeHtml(item.label) : ', seluruh kategori Repair Contract (Boltech)'))
+    +(item.group==='brand' ? ', hanya penjualan '+(item.allCats ? 'seluruh produk Apple (iPhone, iPad, MacBook, Apple Watch, AirPods & Apple Accs Original) di toko iBox/Erafone' : 'kategori Device brand '+escapeHtml(item.label)) : (item.group==='operator' ? ', kategori Operator provider '+escapeHtml(item.label) : ', seluruh kategori Repair Contract (Boltech)'))
     +'. GAP = Actual &minus; Target (tanda kurung = masih kurang). '+(showEst?'EST % = proyeksi akhir periode (aktual &divide; hari berjalan &times; total hari periode) &divide; target. ':'')
     +'TOTAL target = jumlah target toko; bila target toko kosong dipakai TARGET AREA (TOTAL). Sel % merah = belum 100%.';
-  const noteBrand = (c.byPeriod ? '*Aktual (MTD) dihitung dari Master Data pada <b>periode racing</b> sheet Target Racing ('+fmtDMY(c.start)+' &ndash; '+fmtDMY(c.end)+', data sampai '+fmtDMY(c.asOf)+'; tidak terpengaruh filter tanggal dashboard), hanya penjualan Device brand ' : '*Aktual (MTD & EST) dihitung SAMA dengan popup Pencapaian by Store: mengikuti filter tanggal dashboard, hanya penjualan Device brand ')+escapeHtml(item.label)+(item.minVal?' dengan value transaksi di atas '+fmt(item.minVal)+' (Rp 3.000.000 ke atas)':'')+'. Value = <b>total_nett_amount_exc_tax</b> (tanpa pajak). Target diambil dari sheet <b>Target Racing</b>. '+(c.hasPeriod?(c.byPeriod?'EST = aktual &divide; hari berjalan &times; total hari periode racing. ':'EST = aktual &divide; hari berjalan &times; jumlah hari dalam bulan. '):'')+(c.showQ && !c.showV ? 'GAP QTY = MTD Qty &minus; Target Qty; % QTY = '+(c.hasPeriod?'EST':'Aktual')+' Qty &divide; Target Qty. TARGET QTY total = jumlah target toko; bila kosong dipakai TARGET AREA (TOTAL). Sel % merah = belum mencapai 100%.' : 'GAP = MTD Value &minus; Target (tanda kurung = masih kurang).'+(c.hasPeriod?' % = EST &divide; Target.':'')+' TARGET total = jumlah target toko; bila kosong dipakai TARGET AREA (TOTAL). Bila target QTY diisi, kolom TARGET QTY / GAP QTY / % QTY ikut tampil. Sel % merah = belum mencapai 100%.');
+  const noteBrand = (c.byPeriod ? '*Aktual (MTD) dihitung dari Master Data pada <b>periode racing</b> sheet Target Racing ('+fmtDMY(c.start)+' &ndash; '+fmtDMY(c.end)+', data sampai '+fmtDMY(c.asOf)+'; tidak terpengaruh filter tanggal dashboard), hanya penjualan '+racingScopeWord(item)+'' : '*Aktual (MTD & EST) dihitung SAMA dengan popup Pencapaian by Store: mengikuti filter tanggal dashboard, hanya penjualan '+racingScopeWord(item)+'')+escapeHtml(item.label)+(item.minVal?' dengan value transaksi di atas '+fmt(item.minVal)+' (Rp 3.000.000 ke atas)':'')+'. Value = <b>total_nett_amount_exc_tax</b> (tanpa pajak). Target diambil dari sheet <b>Target Racing</b>. '+(c.hasPeriod?(c.byPeriod?'EST = aktual &divide; hari berjalan &times; total hari periode racing. ':'EST = aktual &divide; hari berjalan &times; jumlah hari dalam bulan. '):'')+(c.showQ && !c.showV ? 'GAP QTY = MTD Qty &minus; Target Qty; % QTY = '+(c.hasPeriod?'EST':'Aktual')+' Qty &divide; Target Qty. TARGET QTY total = jumlah target toko; bila kosong dipakai TARGET AREA (TOTAL). Sel % merah = belum mencapai 100%.' : 'GAP = MTD Value &minus; Target (tanda kurung = masih kurang).'+(c.hasPeriod?' % = EST &divide; Target.':'')+' TARGET total = jumlah target toko; bila kosong dipakai TARGET AREA (TOTAL). Bila target QTY diisi, kolom TARGET QTY / GAP QTY / % QTY ikut tampil. Sel % merah = belum mencapai 100%.');
   const noteBolt = '*Periode & target racing diambil dari sheet <b>Target Racing</b>; MTD = aktual seluruh kategori Repair Contract (Boltech) pada periode racing (tidak terpengaruh filter tanggal dashboard). '+(c.hasPeriod?'EST = proyeksi akhir periode (aktual &divide; hari berjalan &times; total hari periode). ':'')+'GAP = MTD Value &minus; Target (tanda kurung = masih kurang). TARGET total = jumlah target toko; bila kosong dipakai TARGET AREA (TOTAL). AR Boltech = Qty Repair Contract (semua transaksi) &divide; (Qty Device + Qty CE) pada periode racing; warna: hijau &ge;25%, kuning &ge;20%, merah &lt;20%. Bila target QTY diisi, kolom TARGET QTY / GAP QTY / % QTY ikut tampil. Sel % merah = belum mencapai 100%.';
   const qtyHint = (item.group==='brand' && c.showQ && !c.showV) ? '<div class="cat-hint">ℹ Target racing '+escapeHtml(item.label)+' dihitung berdasarkan <b>QTY (unit)</b>: TARGET QTY, GAP QTY, dan % QTY memakai jumlah unit terjual'+(c.hasPeriod?' (GAP = MTD qty &minus; target; % memakai EST qty)':'')+'. '+(state.racingNetRetur?'Retur (qty minus) ikut mengurangi capaian.':'Retur (qty minus) tidak mengurangi capaian (ubah lewat tombol Retur di bawah).')+'</div>' : '';
   let samSummitHtml = ''; if (item.key==='b_SAMSUNG'){ try { samSummitHtml = samSummitTableHtml(d); } catch(e){} }
   const samOnly = item.key==='b_SAMSUNG'; // tab Target Summit Samsung: hanya tabel TARGET SUMMIT (unit) BY TSH
-  const inner = samOnly ? (tabsHtml+samSummitHtml) : tabsHtml+info+hint+qtyHint
+  const inner = samOnly ? (tabsHtml+samSummitHtml) : tabsHtml+info+racingNotesHtml(item.key)+hint+qtyHint
     +(item.group==='brand' ? racingBrandTable(d, c) : (item.group==='boltech' ? racingBoltechTable(d, c) : '<div class="achv-table-wrap"><table>'+head+'<tbody>'+body+'</tbody>'+foot+'</table></div>'));
   if (opts.embed) return inner;
   return '<div class="cat-overlay" onclick="if(event.target===this)closeRacing()">'
