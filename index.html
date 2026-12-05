@@ -2048,6 +2048,8 @@ function parseWorkbook(wb, fileName){
       const _igd = String(row[col.item_group_desc]==null?'':row[col.item_group_desc]);
       if (/^\s*(smartphone|tablet)/i.test(_igd) && !/cas\s*&?\s*cov|case|cover|accessor|keyboard|pen\b/i.test(_igd)) category = 'Device';
     }
+    // Koreksi kategori: barang Sony (mis. SONY PLAYSTATION 5 PRO, PS5 DISC DRIVE, VERTICAL STAND) yang di export masuk CE dipindah ke Accessories.
+    if (category==='CE' && (/(^|[^A-Za-z])SONY([^A-Za-z]|$)/i.test(String(col.item_name!==-1 && row[col.item_name]!=null ? row[col.item_name] : '')) || /^\s*SONY\s*$/i.test(brand))) category = 'Accessories';
     const salesName = col.sales_name!==-1 && row[col.sales_name]!=null? String(row[col.sales_name]).trim() : '';
     const qty = col.quantity!==-1 ? (Number(row[col.quantity])||0) : 0;
     let omzet = col.total_nett_amount_exc_tax!==-1 ? (Number(row[col.total_nett_amount_exc_tax])||0) : 0;
