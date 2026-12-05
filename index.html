@@ -8274,6 +8274,7 @@ const TEC_RATE = [ // [batas bawah % (eksklusif kecuali tier 1), label, {12, 24,
   {min:60,  lbl:'>60% - 85%',  r:{12:3800, 24:7200,  36:13500}},
   {min:1,   lbl:'1% - 60%',    r:{12:3000, 24:6150,  36:10500}}
 ];
+const TEC_ADD_SHOW = false; // gambar skema hanya memuat 02 Program Racing Monthly (Store Leader); insentif tambahan AR dimatikan (ubah ke true bila dipakai lagi)
 const TEC_ADD = [{min:35, v:1500000, lbl:'\u226535%'},{min:30, v:1250000, lbl:'\u226530% - <35%'},{min:25, v:1000000, lbl:'\u226525% - <30%'}];
 function tecTenor(name){ // tenor 12/24/36 dari nama kontrak: angka setelah "ADLD" (mis. PR4-MOBILE-ADLD12-02 = 12, ADLD24+EW12-... = 24, ADLD36+EW24-... = 36); fallback angka 12/24/36 pertama (mis. PR-TABLET-CS-24-05)
   const nm = String(name==null?'':name);
@@ -8336,18 +8337,22 @@ function racingBoltechTable(d, c){
   // Estimasi insentif racing TecProtec per toko: tier dari EST % revenue; unit = unit proyeksi akhir periode (qty MTD x faktor EST) per tenor.
   const tecCalc = (sx, pct) => {
     const tier = tecTier(pct);
-    const u = {12:Math.round((sx.t12||0)*f), 24:Math.round((sx.t24||0)*f), 36:Math.round((sx.t36||0)*f)};
-    const racing = tier ? (u[12]*tier.r[12] + u[24]*tier.r[24] + u[36]*tier.r[36]) : 0;
+    const u = {12:Math.round(sx.t12||0), 24:Math.round(sx.t24||0), 36:Math.round(sx.t36||0)}; // unit AKTUAL (MTD), tidak diproyeksikan
+    const amt = {12: tier?u[12]*tier.r[12]:0, 24: tier?u[24]*tier.r[24]:0, 36: tier?u[36]*tier.r[36]:0};
+    const racing = amt[12]+amt[24]+amt[36];
     const ar = sx.devQty>0 ? sx.rcQty/sx.devQty*100 : null;
     const ad = tecAdd(ar);
-    const add = ad ? ad.v : 0;
-    return {tier:tier, u:u, racing:racing, ad:ad, add:add, total:racing+add, unk:Math.round((sx.tu||0)*f)};
+    const add = (TEC_ADD_SHOW && ad) ? ad.v : 0;
+    return {tier:tier, u:u, amt:amt, racing:racing, ad:ad, add:add, total:racing+add, unk:Math.round(sx.tu||0)};
   };
-  const tecRows = {}; const tecTot = {racing:0, add:0, total:0, unk:0};
-  rows.forEach(r=>{ const x = tecCalc(byStore[r.code]||{rcQty:0,devQty:0}, r.pct); tecRows[r.code]=x; tecTot.racing+=x.racing; tecTot.add+=x.add; tecTot.total+=x.total; tecTot.unk+=x.unk; });
-  const tecCells = x => '<td style="text-align:right;"><div style="font-weight:800;color:'+(x.racing>0?'var(--green)':'var(--muted-2)')+';">'+(x.tier?('Rp '+fmt(x.racing)):'-')+'</div><div style="font-size:9px;color:var(--muted);">'+(x.tier?('Tier '+x.tier.lbl+' &middot; '+fmt(x.u[12])+'/'+fmt(x.u[24])+'/'+fmt(x.u[36])+' unit (12/24/36 bln)'):'belum capai tier')+'</div></td>'
-    +'<td style="text-align:right;"><div style="font-weight:800;color:'+(x.add>0?'var(--green)':'var(--muted-2)')+';">'+(x.add>0?('Rp '+fmt(x.add)):'-')+'</div><div style="font-size:9px;color:var(--muted);">'+(x.ad?('AR '+x.ad.lbl):'AR &lt;25%')+'</div></td>'
-    +'<td style="text-align:right;font-weight:800;color:var(--text-strong);">'+(x.total>0?('Rp '+fmt(x.total)):'-')+'</td>';
+  const tecRows = {}; const tecTot = {racing:0, add:0, total:0, unk:0, a12:0, a24:0, a36:0, u12:0, u24:0, u36:0};
+  rows.forEach(r=>{ const x = tecCalc(byStore[r.code]||{rcQty:0,devQty:0}, r.pct); tecRows[r.code]=x; tecTot.racing+=x.racing; tecTot.add+=x.add; tecTot.total+=x.total; tecTot.unk+=x.unk; [12,24,36].forEach(k=>{ tecTot['a'+k]+=x.amt[k]; tecTot['u'+k]+=x.u[k]; }); });
+  const tenCell = (x,k) => (x.tier && x.u[k]>0)
+    ? '<td style="text-align:right;"><div style="font-weight:800;color:var(--green);">Rp '+fmt(x.amt[k])+'</div><div style="font-size:9px;color:var(--muted);">'+fmt(x.u[k])+' unit &times; Rp '+fmt(x.tier.r[k])+'</div></td>'
+    : '<td style="text-align:right;color:var(--muted-2);">-</td>';
+  const tecCells = x => '<td style="font-weight:800;color:'+(x.tier?'var(--text-strong)':'var(--muted-2)')+';">'+(x.tier?x.tier.lbl:'belum capai tier')+'</td>'
+    +tenCell(x,12)+tenCell(x,24)+tenCell(x,36)
+    +'<td style="text-align:right;font-weight:800;color:'+(x.total>0?'var(--green)':'var(--muted-2)')+';"><div>'+(x.total>0?('Rp '+fmt(x.total)):'-')+'</div>'+(x.unk>0?'<div style="font-size:9px;font-weight:400;color:var(--muted);">+'+fmt(x.unk)+' unit tenor tdk terbaca</div>':'')+'</td>';
   const lbl = c.hasPeriod ? 'EST' : 'AKTUAL';
   const HBn = ' style="background:#1f2f5f;color:#ffffff;"'; // header biru tua, sama dengan popup Pencapaian by Store
   const head = '<thead><tr><th rowspan="2">SAP CODE</th><th rowspan="2" class="cat-nm">STORE NAME</th><th rowspan="2"'+HBn+'>TARGET</th>'
@@ -8355,9 +8360,9 @@ function racingBoltechTable(d, c){
     +(showQ?'<th rowspan="2"'+HBn+'>TARGET QTY</th><th rowspan="2"'+HBn+'>GAP QTY</th><th rowspan="2"'+HBn+'>% QTY</th>':'')
     +'<th rowspan="2"'+HBn+'>AR Boltech</th></tr><tr><th'+HBn+'>QTY</th><th'+HBn+'>VALUE</th><th'+HBn+'>QTY</th><th'+HBn+'>VALUE</th><th'+HBn+'>1 Thn</th><th'+HBn+'>2 Thn</th><th'+HBn+'>3 Thn</th></tr></thead>';
   const isInc = state.racingBoltView==='insentif';
-  const headInc = '<thead><tr><th>SAP CODE</th><th class="cat-nm">STORE NAME</th><th>TARGET</th><th>'+lbl+' %</th><th>AR Boltech</th>'
-    +'<th title="Monthly Racing TecProtec Q4 2026: insentif per unit x unit proyeksi, tier dari EST % revenue">EST INSENTIF RACING</th><th title="New Additional Incentive berdasarkan Attachment Rate (AR Boltech)">INSENTIF TAMBAHAN (AR)</th><th>TOTAL EST PENDAPATAN</th></tr></thead>';
-  const ncol = isInc ? 8 : (13 + (showQ?3:0));
+  const headInc = '<thead><tr><th>SAP CODE</th><th class="cat-nm">STORE NAME</th><th>TARGET</th><th title="Pencapaian revenue berjalan (MTD): value dan qty Repair Contract">MTD</th><th title="% pencapaian revenue (proyeksi akhir periode) terhadap target racing">'+lbl+' % REVENUE</th><th title="Tier Pencapaian Revenue sesuai skema 02 Program Racing Monthly">TIER</th>'
+    +'<th title="Unit Repair Contract tenor 12 bulan x insentif per unit tier">12 BULAN</th><th title="Unit Repair Contract tenor 24 bulan x insentif per unit tier">24 BULAN</th><th title="Unit Repair Contract tenor 36 bulan x insentif per unit tier">36 BULAN</th><th>TOTAL EST PENDAPATAN</th></tr></thead>';
+  const ncol = isInc ? 10 : (13 + (showQ?3:0));
   const qCells = (x, bold) => showQ ? ('<td'+(bold?' style="font-weight:800;"':'')+'>'+(x.tq>0?fmt(x.tq):'-')+'</td><td'+(bold?' style="font-weight:800;"':'')+'>'+(x.tq>0?gapTxt(x.gapQ):'-')+'</td>'
     +'<td style="font-weight:800;'+(x.pctQ!==null&&x.pctQ<100?lowStyle:'')+'">'+(x.pctQ===null?'-':fmtPct(x.pctQ))+'</td>') : '';
   function eroBox(r){
@@ -8389,12 +8394,12 @@ function racingBoltechTable(d, c){
   const totMix = rows.reduce((a,r)=>{ const b = byStore[r.code]||{}; a.rcQty+=b.rcQty||0; a.t12+=b.t12||0; a.t24+=b.t24||0; a.t36+=b.t36||0; return a; }, {rcQty:0,t12:0,t24:0,t36:0});
   let body = '';
   const areaHdr = function(g){
-    const sm = {tv:0,tq:0,aq:0,av:0}, ar = {rc:0,dev:0}, tc = {racing:0, add:0, total:0}, mx = {rcQty:0,t12:0,t24:0,t36:0};
-    g.idx.forEach(function(i){ const q = c.rows[i]; sm.tv+=q.tv; sm.tq+=q.tq; sm.aq+=q.aq; sm.av+=q.av; const b0 = byStore[q.code]||{rcQty:0,devQty:0}; ar.rc+=b0.rcQty; ar.dev+=b0.devQty; mx.rcQty+=b0.rcQty||0; mx.t12+=b0.t12||0; mx.t24+=b0.t24||0; mx.t36+=b0.t36||0; const t0 = tecRows[q.code]; if (t0){ tc.racing+=t0.racing; tc.add+=t0.add; tc.total+=t0.total; } });
+    const sm = {tv:0,tq:0,aq:0,av:0}, ar = {rc:0,dev:0}, tc = {racing:0, add:0, total:0, a12:0, a24:0, a36:0}, mx = {rcQty:0,t12:0,t24:0,t36:0};
+    g.idx.forEach(function(i){ const q = c.rows[i]; sm.tv+=q.tv; sm.tq+=q.tq; sm.aq+=q.aq; sm.av+=q.av; const b0 = byStore[q.code]||{rcQty:0,devQty:0}; ar.rc+=b0.rcQty; ar.dev+=b0.devQty; mx.rcQty+=b0.rcQty||0; mx.t12+=b0.t12||0; mx.t24+=b0.t24||0; mx.t36+=b0.t36||0; const t0 = tecRows[q.code]; if (t0){ tc.racing+=t0.racing; tc.add+=t0.add; tc.total+=t0.total; tc.a12+=t0.amt[12]; tc.a24+=t0.amt[24]; tc.a36+=t0.amt[36]; } });
     const x = mk(sm); const B = ' style="font-weight:800;"';
     const pc = '<td style="font-weight:800;'+(x.pct!==null&&x.pct<100?lowStyle:'')+'">'+(x.pct===null?'-':fmtPct(x.pct))+'</td>';
-    if (isInc) return '<tr class="area-hdr"><td></td><td class="cat-nm">'+racingAreaLabel(g)+'</td><td'+B+'>'+(x.tv>0?fmt(x.tv):'-')+'</td>'+pc+arCell(ar.rc,ar.dev)
-      +'<td style="text-align:right;font-weight:800;color:var(--green);">Rp '+fmt(tc.racing)+'</td><td style="text-align:right;font-weight:800;color:var(--green);">Rp '+fmt(tc.add)+'</td><td style="text-align:right;font-weight:800;">Rp '+fmt(tc.total)+'</td></tr>';
+const sc = (v,b) => '<td style="text-align:right;font-weight:800;color:'+(v>0?'var(--green)':'var(--muted-2)')+';">'+(v>0?('Rp '+fmt(v)):'-')+'</td>';
+    if (isInc) return '<tr class="area-hdr"><td></td><td class="cat-nm">'+racingAreaLabel(g)+'</td><td'+B+'>'+(x.tv>0?fmt(x.tv):'-')+'</td><td style="text-align:right;font-weight:800;"><div>'+fmt(x.av)+'</div><div style="font-size:9px;font-weight:400;color:var(--muted);">'+fmt(x.aq)+' unit</div></td>'+pc+'<td></td>'+sc(tc.a12)+sc(tc.a24)+sc(tc.a36)+'<td style="text-align:right;font-weight:800;">'+(tc.total>0?('Rp '+fmt(tc.total)):'-')+'</td></tr>';
     return '<tr class="area-hdr"><td></td><td class="cat-nm">'+racingAreaLabel(g)+'</td><td'+B+'>'+(x.tv>0?fmt(x.tv):'-')+'</td><td'+B+'>'+fmt(x.aq)+'</td><td'+B+'>'+fmt(x.av)+'</td><td'+B+'>'+fmt(x.eq)+'</td><td'+B+'>'+fmt(x.ev)+'</td>'+mixCells(mx)
       +'<td'+B+'>'+(x.tv>0?gapTxt(x.gap):'-')+'</td>'+pc+qCells(x,true)+arCell(ar.rc,ar.dev)+'</tr>';
   };
@@ -8404,21 +8409,31 @@ function racingBoltechTable(d, c){
     const isSel = state.racingSel===r.code;
     const low = r.pct!==null && r.pct<100;
     const sx = byStore[r.code]||{rcQty:0,devQty:0};
-    const _rowCells = isInc ? ('<td>'+(r.tv>0?fmt(r.tv):'-')+'</td><td style="font-weight:800;'+(low?lowStyle:'')+'">'+(r.pct===null?'-':fmtPct(r.pct))+'</td>'+arCell(sx.rcQty,sx.devQty)+tecCells(tecRows[r.code])) : null;
+    const _rowCells = isInc ? ('<td>'+(r.tv>0?fmt(r.tv):'-')+'</td><td style="text-align:right;"><div style="font-weight:700;">'+fmt(r.av)+'</div><div style="font-size:9px;color:var(--muted);">'+fmt(r.aq)+' unit</div></td><td style="font-weight:800;'+(low?lowStyle:'')+'">'+(r.pct===null?'-':fmtPct(r.pct))+'</td>'+tecCells(tecRows[r.code])) : null;
     body += '<tr class="store-row-click'+(isSel?' store-row-active':'')+'" onclick="selectRacingRow(\''+String(r.code).replace(/'/g,"\\'")+'\')" title="Klik untuk lihat pencapaian by ERO toko ini"><td>'+escapeHtml(sapCodeOf(r.name))+'</td><td class="cat-nm" style="color:var(--text-strong);font-weight:800;">'+escapeHtml(r.name)+'</td>'
       +(isInc ? _rowCells : ('<td>'+(r.tv>0?fmt(r.tv):'-')+'</td><td>'+fmt(r.aq)+'</td><td>'+fmt(r.av)+'</td><td>'+fmt(r.eq)+'</td><td>'+fmt(r.ev)+'</td>'+mixCells(sx)
       +'<td>'+(r.tv>0?gapTxt(r.gap):'-')+'</td><td style="font-weight:800;'+(low?lowStyle:'')+'">'+(r.pct===null?'-':fmtPct(r.pct))+'</td>'+qCells(r,false)+arCell(sx.rcQty,sx.devQty)))+'</tr>';
     if (isSel) body += '<tr class="ero-expand-row"><td colspan="'+ncol+'" style="padding:0 0 8px 0;border-bottom:1px solid var(--border);">'+eroBox(r)+'</td></tr>';
   });
-  const incTotCells = '<td style="text-align:right;font-weight:800;color:var(--green);">Rp '+fmt(tecTot.racing)+'</td><td style="text-align:right;font-weight:800;color:var(--green);">Rp '+fmt(tecTot.add)+'</td><td style="text-align:right;font-weight:800;color:var(--text-strong);">Rp '+fmt(tecTot.total)+'</td>';
-  const footInc = '<tfoot><tr><td></td><td class="cat-nm" style="font-weight:800;color:var(--text-strong);">TOTAL</td><td style="font-weight:800;">'+(tot.tv>0?fmt(tot.tv):'-')+'</td><td style="font-weight:800;'+(tot.pct!==null&&tot.pct<100?lowStyle:'')+'">'+(tot.pct===null?'-':fmtPct(tot.pct))+'</td>'+arCell(totRc,totDev)+incTotCells+'</tr></tfoot>';
+  const scT = v => '<td style="text-align:right;font-weight:800;color:'+(v>0?'var(--green)':'var(--muted-2)')+';">'+(v>0?('Rp '+fmt(v)):'-')+'</td>';
+  const footInc = '<tfoot><tr><td></td><td class="cat-nm" style="font-weight:800;color:var(--text-strong);">TOTAL</td><td style="font-weight:800;">'+(tot.tv>0?fmt(tot.tv):'-')+'</td><td style="text-align:right;font-weight:800;"><div>'+fmt(tot.av)+'</div><div style="font-size:9px;font-weight:400;color:var(--muted);">'+fmt(tot.aq)+' unit</div></td><td style="font-weight:800;'+(tot.pct!==null&&tot.pct<100?lowStyle:'')+'">'+(tot.pct===null?'-':fmtPct(tot.pct))+'</td><td></td>'+scT(tecTot.a12)+scT(tecTot.a24)+scT(tecTot.a36)+'<td style="text-align:right;font-weight:800;color:var(--text-strong);">'+(tecTot.total>0?('Rp '+fmt(tecTot.total)):'-')+'</td></tr></tfoot>';
   const footAkt = '<tfoot><tr><td></td><td class="cat-nm" style="font-weight:800;color:var(--text-strong);">TOTAL</td><td style="font-weight:800;">'+(tot.tv>0?fmt(tot.tv):'-')+'</td>'
     +'<td style="font-weight:800;">'+fmt(tot.aq)+'</td><td style="font-weight:800;">'+fmt(tot.av)+'</td><td style="font-weight:800;">'+fmt(tot.eq)+'</td><td style="font-weight:800;">'+fmt(tot.ev)+'</td>'+mixCells(totMix)
     +'<td style="font-weight:800;">'+(tot.tv>0?gapTxt(tot.gap):'-')+'</td><td style="font-weight:800;'+(tot.pct!==null&&tot.pct<100?lowStyle:'')+'">'+(tot.pct===null?'-':fmtPct(tot.pct))+'</td>'+qCells(tot,true)+arCell(totRc,totDev)+'</tr></tfoot>';
   const viewBtns = '<div class="cap-hide" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0 8px;"><span style="font-size:10.5px;color:var(--muted);font-weight:800;">Tampilan:</span>'
     +'<button class="pv-btn'+(isInc?'':' on')+'" onclick="setRacingBoltView(\'aktual\')">📊 Capaian Racing</button>'
     +'<button class="pv-btn'+(isInc?' on':'')+'" onclick="setRacingBoltView(\'insentif\')">💰 Estimasi Pendapatan Racing</button></div>';
-  return viewBtns+'<div class="achv-table-wrap"><table>'+(isInc?headInc:head)+'<tbody>'+body+'</tbody>'+(isInc?footInc:footAkt)+'</table></div>';
+  let schemeBox = '';
+  if (isInc){
+    const cur = new Set(rows.map(r=>{ const t = tecTier(r.pct); return t?t.lbl:null; }));
+    const sr = TEC_RATE.map(t=>'<tr><td style="text-align:left;font-weight:800;color:var(--text-strong);">&#9654; '+t.lbl.replace('>','&gt;')+'</td><td>Rp '+fmt(t.r[12])+'</td><td>Rp '+fmt(t.r[24])+'</td><td>Rp '+fmt(t.r[36])+'</td></tr>').join('');
+    schemeBox = '<div style="margin:2px 0 10px;border:1px solid var(--border);border-radius:10px;overflow:hidden;max-width:560px;">'
+      +'<div style="background:#1f2f5f;color:#fff;padding:7px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><span style="background:#f5c542;color:#1f2f5f;font-weight:900;border-radius:6px;padding:1px 8px;">02</span><b>PROGRAM RACING MONTHLY</b><span style="font-size:10.5px;opacity:.85;">Insentif Monthly dari bolttech &middot; Erafone / Huawei / Honor</span></div>'
+      +'<div style="padding:5px 12px;background:rgba(80,140,255,.12);font-weight:800;font-size:11px;color:var(--text-strong);">STORE LEADER &ndash; insentif per unit Repair Contract</div>'
+      +'<table style="width:100%;border-collapse:collapse;text-align:center;font-size:11.5px;"><thead><tr style="background:#1f2f5f;color:#fff;"><th style="text-align:left;">Pencapaian Revenue</th><th>12 bulan</th><th>24 bulan</th><th>36 bulan</th></tr></thead><tbody>'+sr+'</tbody></table></div>'
+      +'<div style="font-size:10px;color:var(--muted);margin:-4px 0 8px;">Est. Pendapatan = unit Repair Contract per tenor (aktual MTD, tidak diproyeksikan) &times; insentif per unit pada tier % pencapaian revenue toko. Tier dihitung dari '+lbl+' % revenue vs target racing.'+(tecTot.unk>0?' <b>'+fmt(tecTot.unk)+' unit</b> belum terbaca tenornya (12/24/36) sehingga belum dihitung.':'')+'</div>';
+  }
+  return viewBtns+'<div class="achv-table-wrap"><table>'+(isInc?headInc:head)+'<tbody>'+body+'</tbody>'+(isInc?footInc:footAkt)+'</table></div>'+(schemeBox?'<div style="margin-top:12px;">'+schemeBox+'</div>':'');
 }
 function hasItemNameCol(){ return !!(state.raw && state.raw.hasItemNameColumn); }
 function openRacing(key, fromCat){
