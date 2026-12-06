@@ -3117,6 +3117,7 @@ function captureCatPopup(){
     backgroundColor: currentBgColor(), scale: capScale, useCORS: true, letterRendering: true,
     width: w, height: h, windowWidth: Math.max(w+40, window.innerWidth), windowHeight: h+80, scrollX: 0, scrollY: 0,
     onclone: function(doc){
+      capFlattenDetails(doc); // <details> tertutup jangan ikut tergambar (menimpa tabel)
       const ov = doc.querySelector('.cat-overlay');
       if (ov){ ov.style.position='static'; ov.style.display='block'; ov.style.overflow='visible'; ov.style.padding='0'; ov.style.background='transparent'; }
       const c = doc.querySelector('.cat-overlay .cat-detail');
@@ -9398,7 +9399,7 @@ function capCardCanvas(card){
   }
   if (!wraps.length){ // slide lain: tidak diubah, sama persis seperti sebelumnya
     const rdy = (document.fonts && document.fonts.ready) ? document.fonts.ready.catch(function(){}) : Promise.resolve();
-    return rdy.then(function(){ return html2canvas(card, {backgroundColor: currentBgColor(), scale: capImgScale(card.offsetWidth, card.offsetHeight), useCORS: true, letterRendering: true, onclone: function(doc, el){ capHideCtl(doc); sanitizeCaptureColors(el); try{ doc.body.style.textRendering = 'geometricPrecision'; doc.body.style.webkitFontSmoothing = 'antialiased'; }catch(e){} }, ignoreElements: function(el){ return !!(el.classList && el.classList.contains('achv-panel')); }}); });
+    return rdy.then(function(){ return html2canvas(card, {backgroundColor: currentBgColor(), scale: capImgScale(card.offsetWidth, card.offsetHeight), useCORS: true, letterRendering: true, onclone: function(doc, el){ capHideCtl(doc); capFlattenDetails(doc); sanitizeCaptureColors(el); try{ doc.body.style.textRendering = 'geometricPrecision'; doc.body.style.webkitFontSmoothing = 'antialiased'; }catch(e){} }, ignoreElements: function(el){ return !!(el.classList && el.classList.contains('achv-panel')); }}); });
   }
   const scale = capImgScale(W, H);
   const ready = (document.fonts && document.fonts.ready) ? document.fonts.ready.catch(function(){}) : Promise.resolve();
@@ -9407,7 +9408,7 @@ function capCardCanvas(card){
     windowWidth: wraps.length ? W + 80 : Math.max(window.innerWidth, card.offsetWidth + 40),
     ignoreElements: function(el){ return !!(el.classList && el.classList.contains('achv-panel')); },
     onclone: function(doc, el){
-      capHideCtl(doc);
+      capHideCtl(doc); capFlattenDetails(doc);
       try{
         doc.body.style.textRendering = 'geometricPrecision';
         doc.body.style.webkitFontSmoothing = 'antialiased';
@@ -9438,6 +9439,24 @@ function capCardCanvas(card){
 // Download satu card/slide sebagai PNG. Dipanggil dari tombol 📷 di tiap section.
 // Tombol kontrol di judul slide (⇄ banding, 📷, −) tidak ikut masuk ke gambar hasil download.
 function capHideCtl(doc){ try{ doc.querySelectorAll('.slide-download-btn,.collapse-btn,.cmp-ctl').forEach(function(e){ e.style.setProperty('display','none','important'); }); }catch(e){} }
+// FIX capture <details>: html2canvas 1.4.x TIDAK mengenal status "tertutup" pada <details>. Isi yang seharusnya tersembunyi
+// tetap digambar (menimpa tabel di bawahnya) dan penanda list muncul sebagai angka "1." di depan <summary>.
+// Di salinan (clone) yang di-capture: <details> tertutup -> sisakan baris <summary> saja; <details> terbuka -> isi tampil normal;
+// penanda list <summary> dihilangkan. Wajib dipanggil di SEMUA onclone html2canvas (popup & slide). Berlaku juga utk <details> baru nanti.
+function capFlattenDetails(doc){
+  try{
+    doc.querySelectorAll('details').forEach(function(d){
+      if (d.hasAttribute('open')) return;
+      Array.prototype.slice.call(d.childNodes).forEach(function(ch){
+        if (!(ch.nodeType === 1 && ch.tagName === 'SUMMARY')) d.removeChild(ch);
+      });
+    });
+    doc.querySelectorAll('summary').forEach(function(sm){
+      sm.style.setProperty('display','block','important');
+      sm.style.setProperty('list-style','none','important');
+    });
+  }catch(e){ console.warn('capFlattenDetails', e); }
+}
 function downloadCardAsImage(btn){
   if (typeof html2canvas === 'undefined'){ ensureHtml2canvas(function(){ downloadCardAsImage(btn); }); return; }
   const card = btn.closest('.card');
