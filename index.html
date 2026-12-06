@@ -8840,8 +8840,8 @@ function computeBrandVas(d){
     const n = notas[k];
     const brands = Object.keys(n.dev).filter(function(b){ return n.dev[b]>0; });
     const devSum = brands.reduce(function(a,b){ return a+n.dev[b]; },0);
-    const fl = {op:n.op.q>0, rc:n.rc.q>0, acc:n.acc.q>0}; fl.vas = fl.op||fl.rc||fl.acc;
-    if (!devSum){ if (fl.vas){ orphanN++; orphanV += (fl.op?n.op.v:0)+(fl.rc?n.rc.v:0)+(fl.acc?n.acc.v:0); } return; }
+    const fl = {op:n.op.q>0, rc:n.rc.q>0, acc:n.acc.q>0}; fl.vas = fl.op||fl.rc; // VAS = Operator + Repair Contract (Boltech) saja; Accessories dipisah
+    if (!devSum){ if (fl.vas){ orphanN++; orphanV += (fl.op?n.op.v:0)+(fl.rc?n.rc.v:0); } return; }
     totNota++;
     addTo(tot, n, devSum, 1, fl);
     const sb = byStore[n.store] || (byStore[n.store] = {tot:zero(), out:{}});
@@ -8857,7 +8857,7 @@ function computeBrandVas(d){
 // tabel VAS generik: items = [{label, o, click, active}], tot = agregat pembanding (kontribusi %), firstHead = 'BRAND' | 'TOKO'
 function brandVasTable(items, tot, firstHead, totalRow){
   const pct = function(a,b){ return b>0 ? fmtPct(a/b*100) : '-'; };
-  const vasOf = function(o){ return o.opV+o.rcV+o.accV; };
+  const vasOf = function(o){ return o.opV+o.rcV; }; // Accessories tidak termasuk VAS
   const totVas = vasOf(tot);
   const num = function(n){ return fmt(Math.round(n)); };
   const row = function(label, o, bold, click, active, rowTitle){
@@ -8867,16 +8867,16 @@ function brandVasTable(items, tot, firstHead, totalRow){
       +'<td style="font-weight:800;color:var(--green);">'+pct(o.notaVas,o.notaDev)+'</td>'
       +'<td'+st+'>'+pct(o.opN,o.notaDev)+'</td><td'+st+'>'+num(o.opV)+'</td>'
       +'<td'+st+'>'+pct(o.rcN,o.notaDev)+'</td><td'+st+'>'+num(o.rcV)+'</td>'
-      +'<td'+st+'>'+pct(o.accN,o.notaDev)+'</td><td'+st+'>'+num(o.accV)+'</td>'
       +'<td style="font-weight:800;color:var(--text-strong);">'+num(v)+'</td>'
       +'<td'+st+'>'+(o.devQty>0?num(v/o.devQty):'-')+'</td>'
       +'<td'+st+'>'+pct(o.devQty,tot.devQty)+'</td>'
-      +'<td style="font-weight:800;color:var(--green);">'+pct(v,totVas)+'</td></tr>';
+      +'<td style="font-weight:800;color:var(--green);">'+pct(v,totVas)+'</td>'
+      +'<td style="border-left:3px solid var(--yellow);'+(bold?'font-weight:800;':'')+'">'+pct(o.accN,o.notaDev)+'</td><td'+st+'>'+num(o.accV)+'</td></tr>';
   };
-  const head = '<thead><tr><th rowspan="2" class="cat-nm">'+firstHead+'</th><th rowspan="2">DEVICE<br>(unit)</th><th rowspan="2">NOTA<br>DEVICE</th><th rowspan="2">NOTA<br>ADA VAS</th><th rowspan="2" title="Nota device yang juga berisi Operator / Repair Contract / Accessories &divide; Nota device">% NOTA<br>ADA VAS</th>'
-    +'<th colspan="2">OPERATOR</th><th colspan="2">REPAIR CONTRACT</th><th colspan="2">ACCESSORIES</th>'
-    +'<th rowspan="2">TOTAL VAS<br>(Rp)</th><th rowspan="2" title="Total VAS &divide; unit device">VAS / UNIT<br>DEVICE (Rp)</th><th rowspan="2" title="Share unit device terhadap total unit device">KONTRIB.<br>DEVICE %</th><th rowspan="2" title="Share nilai VAS terhadap total VAS nota device">KONTRIB.<br>VAS %</th></tr>'
-    +'<tr><th>% NOTA</th><th>VALUE</th><th>% NOTA</th><th>VALUE</th><th>% NOTA</th><th>VALUE</th></tr></thead>';
+  const head = '<thead><tr><th rowspan="2" class="cat-nm">'+firstHead+'</th><th rowspan="2">DEVICE<br>(unit)</th><th rowspan="2">NOTA<br>DEVICE</th><th rowspan="2">NOTA<br>ADA VAS</th><th rowspan="2" title="Nota device yang juga berisi Operator / Repair Contract (Boltech) &divide; Nota device. Accessories tidak dihitung sebagai VAS">% NOTA<br>ADA VAS</th>'
+    +'<th colspan="2">OPERATOR</th><th colspan="2">REPAIR CONTRACT</th>'
+    +'<th rowspan="2">TOTAL VAS<br>(Rp)</th><th rowspan="2" title="Total VAS &divide; unit device">VAS / UNIT<br>DEVICE (Rp)</th><th rowspan="2" title="Share unit device terhadap total unit device">KONTRIB.<br>DEVICE %</th><th rowspan="2" title="Share nilai VAS terhadap total VAS nota device">KONTRIB.<br>VAS %</th><th colspan="2" style="border-left:3px solid var(--yellow);" title="Accessories dipisah, tidak termasuk VAS (hanya item &gt; Rp10.000)">ACCESSORIES<br><span style="font-size:9px;font-weight:600;">(di luar VAS)</span></th></tr>'
+    +'<tr><th>% NOTA</th><th>VALUE</th><th>% NOTA</th><th>VALUE</th><th style="border-left:3px solid var(--yellow);">% NOTA</th><th>VALUE</th></tr></thead>';
   const body = items.map(function(it){
     let h = row(it.label, it.o, false, it.click, it.active, it.title);
     if (it.extra) h += '<tr class="ero-expand-row"><td colspan="15" style="padding:0 0 8px 0;border-bottom:1px solid var(--border);">'+it.extra+'</td></tr>';
@@ -8887,7 +8887,7 @@ function brandVasTable(items, tot, firstHead, totalRow){
 /* Rincian satu brand: breakdown penjualan (tipe device & VAS) + daftar nomor nota (ada VAS / tanpa VAS) */
 function brandVasDetail(R, bk, store, label){
   const list = Object.keys(R.notas).map(function(k){ return R.notas[k]; }).filter(function(n){ return n.dev[bk]>0 && (!store || n.store===store); });
-  list.forEach(function(n){ n.__vas = n.op.q>0 || n.rc.q>0 || n.acc.q>0; });
+  list.forEach(function(n){ n.__vas = n.op.q>0 || n.rc.q>0; }); // Accessories bukan VAS
   const nVas = list.filter(function(n){ return n.__vas; }).length, nNo = list.length-nVas;
   const f = state.brandVasFilter || 'all';
   const shown = list.filter(function(n){ return f==='vas' ? n.__vas : (f==='novas' ? !n.__vas : true); })
@@ -8911,13 +8911,13 @@ function brandVasDetail(R, bk, store, label){
   const rows = shown.map(function(n){
     const mine = n.devItems.filter(function(x){ return x.b===bk; }).map(function(x){ return escapeHtml(x.item||'-')+' ×'+x.q; }).join('<br>');
     const others = Object.keys(n.dev).filter(function(b){ return b!==bk && n.dev[b]>0; }).map(function(b){ return escapeHtml(b)+' ×'+n.dev[b]; }).join(', ');
-    const tv = n.op.v*(n.op.q>0?1:0)+n.rc.v*(n.rc.q>0?1:0)+n.acc.v*(n.acc.q>0?1:0);
+    const tv = n.op.v*(n.op.q>0?1:0)+n.rc.v*(n.rc.q>0?1:0);
     return '<tr><td style="text-align:left;font-weight:800;white-space:nowrap;">'+(n.inv?escapeHtml(n.inv):'<span style="color:var(--muted);">(tanpa no. nota)</span>')+'</td>'
       +'<td style="white-space:nowrap;">'+fmtDMY(n.date)+'</td>'+(store?'':'<td style="text-align:left;">'+escapeHtml(n.store)+'</td>')
       +'<td style="text-align:left;">'+escapeHtml(n.sales||'-')+'</td>'
       +'<td style="text-align:left;">'+mine+(others?'<div style="color:var(--yellow);font-size:10px;">+ brand lain: '+others+'</div>':'')+'</td>'
-      +'<td>'+cell(n,'op')+'</td><td>'+cell(n,'rc')+'</td><td>'+cell(n,'acc')+'</td>'
-      +'<td style="font-weight:800;">'+(n.__vas?fmt(tv):'-')+'</td><td>'+badge(n.__vas)+'</td></tr>'; }).join('');
+      +'<td>'+cell(n,'op')+'</td><td>'+cell(n,'rc')+'</td>'
+      +'<td style="font-weight:800;">'+(n.__vas?fmt(tv):'-')+'</td><td>'+badge(n.__vas)+'</td><td style="border-left:3px solid var(--yellow);">'+cell(n,'acc')+'</td></tr>'; }).join('');
   const btn = function(k, t){ return '<button class="pv-btn'+(f===k?' on':'')+'" onclick="setBrandVasFilter(\''+k+'\')">'+t+'</button>'; };
   const th = function(t, left){ return '<th'+(left?' style="text-align:left;"':'')+'>'+t+'</th>'; };
   return '<div class="cat-ero-box" style="margin:4px 0 0 10px;padding:8px 10px;border-left:3px solid var(--blue);border-top:0;">'
@@ -8926,11 +8926,12 @@ function brandVasDetail(R, bk, store, label){
     +'<div class="achv-table-wrap" style="flex:1 1 320px;"><table style="'+mini+'"><thead><tr>'+th('TIPE DEVICE TERJUAL',1)+th('QTY')+th('VALUE (Rp)')+th('NOTA')+'</tr></thead><tbody>'+(devRows||'<tr><td colspan="4">-</td></tr>')
     +'</tbody><tfoot><tr style="font-weight:800;"><td style="text-align:left;">TOTAL DEVICE</td><td>'+fmt(devQ)+'</td><td>'+fmt(devV)+'</td><td>'+fmt(list.length)+'</td></tr></tfoot></table></div>'
     +'<div class="achv-table-wrap" style="flex:1 1 320px;"><table style="'+mini+'"><thead><tr>'+th('VAS',1)+th('NOTA')+th('% NOTA')+th('QTY')+th('VALUE (Rp)')+'</tr></thead><tbody>'
-    +vasRow('Operator',agg.op)+vasRow('Repair Contract',agg.rc)+vasRow('Accessories',agg.acc)+'</tbody></table>'
+    +vasRow('Operator',agg.op)+vasRow('Repair Contract',agg.rc)+'</tbody></table>'
+    +'<table style="'+mini+'margin-top:8px;"><thead><tr>'+th('ACCESSORIES (di luar VAS)',1)+th('NOTA')+th('% NOTA')+th('QTY')+th('VALUE (Rp)')+'</tr></thead><tbody>'+vasRow('Accessories',agg.acc)+'</tbody></table>'
     +'<div class="cat-hint x-note" style="margin-top:4px;">Qty &amp; value VAS dibagi proporsional bila satu nota berisi lebih dari satu brand device.</div></div></div>'
     +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0 6px;">'
     +btn('all','Semua nota ('+fmt(list.length)+')')+btn('vas','&#10003; Ada VAS ('+fmt(nVas)+')')+btn('novas','&#10007; Tanpa VAS ('+fmt(nNo)+')')+'</div>'
-    +'<div class="achv-table-wrap" style="max-height:380px;overflow:auto;"><table style="'+mini+'"><thead><tr>'+th('NO. INVOICE',1)+th('TANGGAL')+(store?'':th('TOKO',1))+th('SALES',1)+th('DEVICE',1)+th('OPERATOR')+th('REPAIR CONTRACT')+th('ACCESSORIES')+th('TOTAL VAS (Rp)')+th('STATUS')+'</tr></thead><tbody>'
+    +'<div class="achv-table-wrap" style="max-height:380px;overflow:auto;"><table style="'+mini+'"><thead><tr>'+th('NO. INVOICE',1)+th('TANGGAL')+(store?'':th('TOKO',1))+th('SALES',1)+th('DEVICE',1)+th('OPERATOR')+th('REPAIR CONTRACT')+th('TOTAL VAS (Rp)')+th('STATUS')+th('ACCESSORIES')+'</tr></thead><tbody>'
     +(rows||'<tr><td colspan="'+(store?9:10)+'" style="color:var(--muted);">Tidak ada nota pada filter ini.</td></tr>')+'</tbody></table></div>'
     +'<div class="cat-hint x-note" style="margin-top:4px;">Arahkan kursor ke nilai VAS untuk melihat nama item. Nilai VAS di kolom nota adalah nilai penuh nota (belum dibagi brand).</div></div>';
 }
@@ -8955,7 +8956,7 @@ function renderBrandVasPopup(d){
     +chip('Periode: '+fmtDMY(state.dateFrom)+' &ndash; '+fmtDMY(state.dateTo),'var(--blue)')+chip(pickedStoreList().length?('Toko: '+escapeHtml(storeLabel())):'Semua toko')
     +chip(fmt(R.notaCount)+' nota device','var(--green)')
     +(R.hasInv ? '' : chip('&#9888; Kolom nomor nota tidak ditemukan &mdash; nota didekati dari toko+tanggal+sales','var(--yellow)'))+'</div>';
-  const titleBar = function(){ return '<div class="cat-detail-title"><span>🎯 Kontribusi Brand terhadap Produktivitas VAS (Operator &middot; Repair Contract &middot; Accessories)</span><span style="display:flex;gap:6px;align-items:center;">'
+  const titleBar = function(){ return '<div class="cat-detail-title"><span>🎯 Kontribusi Brand terhadap Produktivitas VAS (Operator &middot; Repair Contract) &amp; Accessories</span><span style="display:flex;gap:6px;align-items:center;">'
       +'<span class="x cap-hide" style="border:1px solid var(--border);" onclick="captureCatPopup()" title="Simpan semua data sebagai gambar">📸</span>'
       +'<span class="x cap-hide" onclick="closeBrandVas()" title="Tutup (Esc)">✕ Tutup</span></span></div>'; };
   let main;
@@ -8984,7 +8985,7 @@ function renderBrandVasPopup(d){
     });
     main = brandVasTable(items, tot, 'TOKO')+'<div class="cat-hint x-note" style="margin-top:6px;">👆 Klik nama toko untuk melihat kontribusi VAS per brand di toko tersebut.</div>';
   }
-  const note = '<div class="cat-note" style="line-height:1.5;">*Dihitung per <b>nota/invoice</b> '+(R.hasInv?'(kolom nomor nota pada Master Data, mis. pos_number)':'(pendekatan toko + tanggal + sales, karena kolom nomor nota tidak ada)')+' dan mengikuti filter <b>Toko</b> &amp; <b>tanggal</b> dashboard. <b>Nota device</b> = nota yang berisi Device (brand/toko tsb). <b>% Nota ada VAS</b> = nota device yang juga berisi Operator / Repair Contract / Accessories &divide; nota device. <b>% Nota</b> per kolom = nota device yang berisi VAS jenis itu &divide; nota device. Value: Operator = kolom price, Repair Contract &amp; Accessories = total_nett_amount_exc_tax (Accessories hanya item &gt; Rp10.000; Repair Contract PR4-IPHONE18-ADLD24 bernilai 0 tidak dihitung). Bila satu nota berisi lebih dari satu brand device, qty &amp; value VAS dibagi proporsional qty device. <b>Kontribusi Device %</b> = unit device &divide; total unit device; <b>Kontribusi VAS %</b> = value VAS &divide; total VAS dari seluruh nota device. Baris TOTAL memakai nota unik.'
+  const note = '<div class="cat-note" style="line-height:1.5;">*Dihitung per <b>nota/invoice</b> '+(R.hasInv?'(kolom nomor nota pada Master Data, mis. pos_number)':'(pendekatan toko + tanggal + sales, karena kolom nomor nota tidak ada)')+' dan mengikuti filter <b>Toko</b> &amp; <b>tanggal</b> dashboard. <b>Nota device</b> = nota yang berisi Device (brand/toko tsb). <b>VAS</b> = Operator + Repair Contract (Boltech) saja; nota yang hanya berisi Accessories dihitung <b>Tanpa VAS</b>. <b>% Nota ada VAS</b> = nota device yang juga berisi Operator / Repair Contract &divide; nota device. <b>Accessories</b> ditampilkan terpisah (kolom kanan) dan tidak masuk Total VAS, VAS/Unit, maupun Kontribusi VAS %. <b>% Nota</b> per kolom = nota device yang berisi VAS jenis itu &divide; nota device. Value: Operator = kolom price, Repair Contract &amp; Accessories = total_nett_amount_exc_tax (Accessories hanya item &gt; Rp10.000; Repair Contract PR4-IPHONE18-ADLD24 bernilai 0 tidak dihitung). Bila satu nota berisi lebih dari satu brand device, qty &amp; value VAS dibagi proporsional qty device. <b>Kontribusi Device %</b> = unit device &divide; total unit device; <b>Kontribusi VAS %</b> = value VAS &divide; total VAS dari seluruh nota device. Baris TOTAL memakai nota unik.'
     +(R.orphanN>0 ? ' <span style="color:var(--yellow);">&#9888; '+fmt(R.orphanN)+' nota berisi VAS tanpa device (Rp '+fmt(Math.round(R.orphanV))+') tidak dihitung.</span>' : '')+'</div>';
   return '<div class="cat-overlay" onclick="if(event.target===this)closeBrandVas()"><div class="cat-detail" style="max-width:min(1400px,98vw);">'
     +titleBar()+ctl+info+main+note+'</div></div>';
@@ -9018,7 +9019,7 @@ function renderBrandRow(d){
   const key = 'brand';
   const collapsed = !!state.collapsed[key];
   return '<div class="card'+(collapsed?' collapsed':'')+'" style="margin-bottom:10px;">'
-    +sectionTitleWithToggle(key, 'PENCAPAIAN BY BRAND', brandRankToggle()+brandViewToggle()+'<button class="slide-download-btn cap-hide" style="width:auto;padding:0 8px;font-size:11px;font-weight:800;" onclick="openBrandVas()" title="Kontribusi brand terhadap produktivitas VAS (Operator, Repair Contract, Accessories) dari nota vs device terjual">🎯 Kontribusi VAS</button>')
+    +sectionTitleWithToggle(key, 'PENCAPAIAN BY BRAND', brandRankToggle()+brandViewToggle()+'<button class="slide-download-btn cap-hide" style="width:auto;padding:0 8px;font-size:11px;font-weight:800;" onclick="openBrandVas()" title="Kontribusi brand terhadap produktivitas VAS (Operator, Repair Contract) dan Accessories terpisah, dari nota vs device terjual">🎯 Kontribusi VAS</button>')
     +collapsibleBody(key, (showRank ? renderBrandRankTable(d) : showTable ? renderBrandStoreTable(d) : '<div class="brand-grid">'+cards+'</div>'+growthCaption(d))+detailHtml+renderBrandStorePopup(d)+renderBrandPivotPopup(d)+renderBrandVasPopup(d))
   +'</div>';
 }
