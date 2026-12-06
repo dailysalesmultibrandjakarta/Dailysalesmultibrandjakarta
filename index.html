@@ -1655,6 +1655,7 @@ let state = {
   motoSchemeOpen: false, // popup Skema Racing Motorola (Device HOR-SL, Tablet SL, Tablet ERO) terbuka
   motoSchemeEro: false, // baris ERO Motorola disembunyikan secara default
   motoSchemeSl: true, // rekap per SL tampil
+  motoSchemeDev: true, // tabel skema DEVICE (HOR - SL) Nominal per Store Achieve tampil
   motoPromo: (function(){ try{ return JSON.parse(localStorage.getItem('moto_promo_stores')||'{}')||{}; }catch(e){ return {}; } })(), // toko berstatus Promotor (default Non Promotor)
   samSumOpen: false, // popup Summit & A Series (tab Racing Samsung) terbuka
   samIncOpen: false, // popup Racing Samsung Tier terbuka
@@ -7664,6 +7665,7 @@ function openMotoScheme(){
   render();
 }
 function closeMotoScheme(){ state.motoSchemeOpen = false; render(); }
+function toggleMotoSchemeDev(){ state.motoSchemeDev = !state.motoSchemeDev; render(); }
 function toggleMotoSchemeSl(){ state.motoSchemeSl = !state.motoSchemeSl; render(); }
 function toggleMotoSchemeEro(){ state.motoSchemeEro = !state.motoSchemeEro; render(); }
 // Daftar toko Promotor bawaan (berlaku untuk semua yang membuka dashboard dari GitHub). Isi dengan kode SAP toko, mis. ['E047','E113'].
@@ -7810,15 +7812,17 @@ function renderMotoSchemePopup(d){
   const slTbl = '<h4 style="margin-top:14px;display:flex;align-items:center;gap:8px;">\uD83D\uDC64 Rekap Insentif per SL <button class="pv-btn cap-hide" style="min-width:28px;font-weight:900;" onclick="toggleMotoSchemeSl()">'+(slOpen?'&minus;':'+')+'</button></h4>'
     +(!slOpen ? '' : '<div class="pivot-wrap"><table class="pivot-tbl">'+slHead+'<tbody>'+slBody+'</tbody><tfoot><tr class="pv-total"><td style="text-align:left;">Total</td><td>'+c.rows.length+'</td><td></td><td>'+rp(T.inc.sl)+'</td><td>'+rp(T.tabInc)+'</td><td>'+rp(T.inc.sl+T.tabInc)+'</td></tr></tfoot></table></div>');
   const D = MOTO_SCHEME.dev;
-  const scheme = '<h4 style="margin-top:14px;">\uD83D\uDCCB DEVICE (HOR - SL) &ndash; Nominal per Store Achieve</h4><div class="pivot-wrap"><table class="pivot-tbl"><thead><tr><th style="text-align:left;">Channel</th><th>Target</th><th>HOR</th><th>HOC</th><th>LOB</th><th>TSH</th><th>SL</th></tr></thead><tbody>'
+  const devOpen = state.motoSchemeDev!==false;
+  const scheme = '<h4 style="margin-top:14px;display:flex;align-items:center;gap:8px;">\uD83D\uDCCB DEVICE (HOR - SL) &ndash; Nominal per Store Achieve <button class="pv-btn cap-hide" style="min-width:28px;font-weight:900;" onclick="toggleMotoSchemeDev()" title="'+(devOpen?'Sembunyikan':'Tampilkan')+' semua tabel skema (Device, Tablet SL, Tablet ERO)">'+(devOpen?'&minus;':'+')+'</button></h4>'
+    +(!devOpen ? '' : '<div class="pivot-wrap"><table class="pivot-tbl"><thead><tr><th style="text-align:left;">Channel</th><th>Target</th><th>HOR</th><th>HOC</th><th>LOB</th><th>TSH</th><th>SL</th></tr></thead><tbody>'
     +['non','pro'].map(function(k){ const x = D[k]; return '<tr><td style="text-align:left;">'+x.label+'</td><td>'+x.target+' Unit / Store</td><td>'+fmt(x.hor)+'</td><td>'+fmt(x.hoc)+'</td><td>'+fmt(x.lob)+'</td><td>'+fmt(x.tsh)+'</td><td>'+fmt(x.sl)+'</td></tr>'; }).join('')
-    +'</tbody></table></div>'
-    +'<h4 style="margin-top:14px;">\uD83D\uDCCB TABLET (Store Leader)</h4><div class="pivot-wrap"><table class="pivot-tbl"><thead><tr><th style="text-align:left;">All SKU Tablet</th><th>Incentive SL</th></tr></thead><tbody>'
+    +'</tbody></table></div>')
+    +(!devOpen ? '' : '<h4 style="margin-top:14px;">\uD83D\uDCCB TABLET (Store Leader)</h4><div class="pivot-wrap"><table class="pivot-tbl"><thead><tr><th style="text-align:left;">All SKU Tablet</th><th>Incentive SL</th></tr></thead><tbody>'
     +MOTO_SCHEME.tabSl.slice().reverse().map(function(t){ return '<tr><td style="text-align:left;">'+t.lbl+'</td><td>'+fmt(t.v)+'</td></tr>'; }).join('')
     +'</tbody></table></div>'
     +'<h4 style="margin-top:14px;">\uD83D\uDCCB TABLET (ERO) &ndash; per unit (melalui Payroll / IMS). Syarat: ERO achieve 95% target pribadi / 80% target toko (all brand all category)</h4><div class="pivot-wrap"><table class="pivot-tbl"><thead><tr><th style="text-align:left;">Type</th><th>Incentive / unit</th></tr></thead><tbody>'
     +MOTO_SCHEME.tabEro.slice().sort(function(a,b){ return a.v-b.v; }).map(function(t){ return '<tr><td style="text-align:left;">'+escapeHtml(t.label)+'</td><td>'+fmt(t.v)+'</td></tr>'; }).join('')
-    +'</tbody></table></div>';
+    +'</tbody></table></div>');
   const tabs = '<div class="pv-ctl cap-hide" style="margin:4px 0 8px;"><button class="pv-btn" onclick="openBrandRacing(\'MOTOROLA\')">\uD83C\uDFC1 Racing</button><button class="pv-btn on">\uD83D\uDCB0 Skema Racing</button></div>';
   const ctl = '<div class="pv-ctl"><span class="lbl">ERO:</span><button class="pv-btn'+(showEro?' on':'')+'" onclick="toggleMotoSchemeEro()">'+(showEro?'Tampil':'Sembunyi')+'</button>'
     +'<button class="pv-btn cap-hide" style="margin-left:10px;" onclick="copyMotoPromo()" title="Salin daftar toko Promotor untuk ditempel ke index.html di GitHub">\uD83D\uDCCB Salin daftar Promotor</button><button class="pv-btn cap-hide" onclick="resetMotoPromo()" title="Kembalikan semua toko ke pengaturan bawaan">\u21BA Reset target</button>'
