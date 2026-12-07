@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="format-detection" content="telephone=no, date=no, address=no, email=no, url=no">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -58,6 +58,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   html{-webkit-text-size-adjust:100%;text-size-adjust:100%;}
   html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;transition:background .25s ease,color .25s ease;overflow-x:hidden;width:100%;}
   #app{padding:18px;min-height:100vh;min-height:100dvh;max-width:1400px;margin:0 auto;}
+  @supports (padding:max(0px)){ #app{padding-left:max(18px,env(safe-area-inset-left));padding-right:max(18px,env(safe-area-inset-right));padding-bottom:max(18px,env(safe-area-inset-bottom));} } /* iPhone berponi/notch: konten tidak tertutup saat landscape */
+  .pivot-wrap,.achv-table-wrap,.salesAchvTableWrap,.cat-detail{-webkit-overflow-scrolling:touch;} /* scroll tabel halus di iOS */
   img,svg{max-width:100%;}
   input,select,button,textarea{font-family:inherit;}
   select,button{-webkit-appearance:none;appearance:none;}
@@ -1023,10 +1025,22 @@ function busyShow(msg){
 function busyHide(){ var o = document.getElementById('busyOv'); if (o) o.style.display = 'none'; }
 function capImgScale(w, h){
   const dpr = window.devicePixelRatio || 1;
-  const mobile = /Android|iP(hone|ad|od)|Mobile/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  const want = Math.max(4, Math.min(5, Math.round(dpr*2))); // min. 4x supaya teks tabel & angka tetap tajam (tidak pecah) di laptop maupun HP
-  const budget = mobile ? 15000000 : 60000000; // iOS Safari membatasi canvas ~16,7 juta piksel
-  return Math.max(1, Math.min(want, Math.sqrt(budget / Math.max(1, w*h)), 16000 / Math.max(1, w, h)));
+  const ua = navigator.userAgent;
+  const isIOS = /iP(hone|ad|od)/.test(ua) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  const mobile = isIOS || /Android|Mobile/i.test(ua);
+  const want = Math.max(4, Math.min(6, Math.round(dpr*2))); // min. 4x supaya teks tabel & angka tetap tajam (tidak pecah) di laptop maupun HP
+  // Batas piksel canvas: iOS Safari ~16,7 juta (dipakai 16 juta); Android Chrome jauh lebih longgar; laptop paling longgar.
+  const budget = isIOS ? 16000000 : (mobile ? 40000000 : 110000000);
+  const maxSide = isIOS ? 16000 : 30000; // batas sisi canvas (Chrome 32767)
+  return Math.max(1, Math.min(want, Math.sqrt(budget / Math.max(1, w*h)), maxSide / Math.max(1, w, h)));
+}
+// Matikan transisi/animasi/bayangan teks/filter di salinan yang digambar, supaya hasil capture tidak setengah-transisi atau berbayang (buram).
+function capCrispStyle(doc){
+  try{
+    const st = doc.createElement('style');
+    st.textContent = '*,*::before,*::after{transition:none !important;animation:none !important;text-shadow:none !important;-webkit-text-stroke:0 !important;}body{text-rendering:geometricPrecision;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;text-size-adjust:100%;}';
+    (doc.head||doc.documentElement).appendChild(st);
+  }catch(e){}
 }
 function savePngCanvas(canvas, fname){
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
@@ -2671,7 +2685,7 @@ function opSimHtml(d){
   (d.filtered||[]).forEach(function(r){
     if (r[2]!=='Operator') return;
     const st = byCode[r[1]]; if (!st) return;
-    if (operatorBrandLabel(r[3])!==G.key || !racingOpCounts(r)) return;
+    if (racingOpProv(r)!==G.key || !racingOpCounts(r)) return;
     agg[st.site_code].q += r[4]; agg[st.site_code].v += racingOpVal(r);
   });
   const factor = (isProjectionMode() && d.distinctDays>0) ? d.dim/d.distinctDays : 1;
@@ -2726,7 +2740,7 @@ function opSimHtml(d){
   (d.filtered||[]).forEach(function(x){
     const sx_ = byCode[x[1]]; if (!sx_ || !x[6]) return;
     (eroSet[sx_.site_code] = eroSet[sx_.site_code] || {})[x[6]] = 1;
-    if (x[2]!=='Operator' || operatorBrandLabel(x[3])!==G.key || !racingOpCounts(x)) return;
+    if (x[2]!=='Operator' || racingOpProv(x)!==G.key || !racingOpCounts(x)) return;
     const m_ = eroAgg[sx_.site_code] = eroAgg[sx_.site_code] || {};
     const o_ = m_[x[6]] = m_[x[6]] || {q:0, v:0}; o_.q += x[4]; o_.v += racingOpVal(x);
   });
@@ -3130,6 +3144,7 @@ function captureCatPopup(){
     backgroundColor: currentBgColor(), scale: capScale, useCORS: true, letterRendering: true,
     width: w, height: h, windowWidth: Math.max(w+40, window.innerWidth), windowHeight: h+80, scrollX: 0, scrollY: 0,
     onclone: function(doc){
+      capCrispStyle(doc);
       capFlattenDetails(doc); // <details> tertutup jangan ikut tergambar (menimpa tabel)
       const ov = doc.querySelector('.cat-overlay');
       if (ov){ ov.style.position='static'; ov.style.display='block'; ov.style.overflow='visible'; ov.style.padding='0'; ov.style.background='transparent'; }
@@ -6687,7 +6702,7 @@ function renderCategoryOperator(d){
   (d.filtered||[]).forEach(function(r){
     if (r[2]!=='Operator') return;
     const st = byCode[r[1]]; if (!st) return;
-    const cell = agg[st.site_code][operatorBrandLabel(r[3])]; if (!cell) return;
+    const cell = agg[st.site_code][racingOpProv(r)]; if (!cell) return;
     if (!racingOpCounts(r)) return;
     cell.q += r[4]; cell.v += racingOpVal(r);
   });
@@ -7935,6 +7950,7 @@ function racingAutoModel(name, s){
 function racingKeyFromName(name){
   const s = String(name==null?'':name).trim().toLowerCase();
   if (!s) return null;
+  if (/v80\s*-?\s*lite/.test(s)) return null; // racing Vivo V80 Lite dihapus (tombol/tab tidak ditampilkan; tidak dibuat otomatis)
   if (/a7\s*-?\s*pro/.test(s)) return null; // racing Oppo A7 Pro dihilangkan (tombol & tab tidak ditampilkan; juga tidak dibuat otomatis)
   if (!/(3\s*(juta|jt)|3[.,]?000[.,]?000|2[.,]?999[.,]?999)/.test(s)){ const am = racingAutoModel(name, s); if (am) return am; } // brand + seri baru (mis. Vivo V80 Lite) -> item racing otomatis
   if (s.indexOf('oppo')>=0) return 'oppo';
@@ -7951,11 +7967,22 @@ function racingKeyFromName(name){
 }
 // Value racing brand (Oppo, Vivo, dst.) = kolom total_nett_amount_with_tax (record index 8 = withTax; fallback ke omzet bila kosong).
 // Value racing non-brand (Operator = price, Repair Contract = with_tax) = record index 9; fallback ke omzet (index 5).
-// Racing Operator: Indosat hanya artikel berawalan "INDOSAT-PLATINUM", "IM3 PLATINUM" atau "ESIM-INDOSAT-PLATINUM" (eSIM Platinum ikut dihitung); paket 25GB TIDAK dihitung; provider lain semua.
-function indosatRacingOk(s){ s=String(s==null?'':s); return /^\s*(INDOSAT-PLATINUM|IM3[\s-]*PLATINUM|ESIM-INDOSAT-PLATINUM|PLATINUM\s*\d+-\d+_[PE]SIM)/i.test(s) && !/25\s*GB/i.test(s); } // + paket Platinum format baru "PLATINUM 50-12_PSIM IOH-ANNIV-59" / "PLATINUM 100-12_PSIM OPPO FIND X10" (mulai 20 Nov 2026)
-function racingOpCounts(r){ return operatorBrandLabel(r[3])!=='Indosat' || indosatRacingOk(r[7]); }
+// Racing Operator: Indosat hanya artikel berawalan "INDOSAT-PLATINUM", "IM3 PLATINUM" atau "ESIM-INDOSAT-PLATINUM" + SEMUA artikel eSIM (ikut dihitung); paket 25GB non-eSIM TIDAK dihitung; provider lain semua.
+function indosatRacingOk(s){ s=String(s==null?'':s); if (/E[\s._-]*SIM/i.test(s)) return true; /* semua artikel eSIM (e-sim / esim / e sim) ikut dihitung, termasuk non-Platinum & paket 25GB */ return /^\s*(INDOSAT-PLATINUM|IM3[\s-]*PLATINUM|ESIM-INDOSAT-PLATINUM|PLATINUM\s*\d+-\d+_[PE]SIM)/i.test(s) && !/25\s*GB/i.test(s); } // + paket Platinum format baru "PLATINUM 50-12_PSIM IOH-ANNIV-59" / "PLATINUM 100-12_PSIM OPPO FIND X10" (mulai 20 Nov 2026)
+// Provider untuk Racing Operator: pakai brand; bila brand jatuh ke 'Operator Lainnya' tapi artikelnya eSIM, provider dibaca dari nama artikel (Indosat/IM3, XL/Axis, Telkomsel/Simpati/by.U).
+function racingOpProv(r){
+  const b = operatorBrandLabel(r[3]);
+  if (b!=='Operator Lainnya') return b;
+  const a = String(r[7]==null?'':r[7]).toUpperCase();
+  if (!/E[\s._-]*SIM/.test(a)) return b;
+  if (/INDOSAT|IM3/.test(a)) return 'Indosat';
+  if (/(^|[^A-Z])XL([^A-Z]|$)|AXIS/.test(a)) return 'XL Axiata';
+  if (/TELKOMSEL|TSEL|SIMPATI|KARTU\s*HALO|BY\.?\s*U/.test(a)) return 'Telkomsel';
+  return b;
+}
+function racingOpCounts(r){ return racingOpProv(r)!=='Indosat' || indosatRacingOk(r[7]); }
 // Racing Operator Telkomsel = kolom total_nett_amount_exc_tax (record index 5); Indosat/XL tetap kolom price.
-function racingOpVal(r){ return (r[2]==='Operator' && operatorBrandLabel(r[3])==='Telkomsel') ? r[5] : racingVal(r); }
+function racingOpVal(r){ return (r[2]==='Operator' && racingOpProv(r)==='Telkomsel') ? r[5] : racingVal(r); }
 function racingVal(r){ return (r[9]!==undefined && r[9]!==null && isFinite(Number(r[9]))) ? Number(r[9]) : r[5]; }
 function racingBrandVal(r){ return (r[8]!==undefined && r[8]!==null && isFinite(Number(r[8]))) ? Number(r[8]) : r[5]; } // Racing semua brand (Device) = kolom total_nett_amount_with_tax (record index 8, termasuk pajak); fallback exc_tax (index 5)
 function racingMatch(item, r){ // r = [tanggal, toko, kategori, brand, qty, omzet, sales, tipe]
@@ -7964,9 +7991,9 @@ function racingMatch(item, r){ // r = [tanggal, toko, kategori, brand, qty, omze
   if (item.auto) return normalizeBrandKey(r[3])===item.brand && item.model.test(String(r[7]==null?'':r[7])); // racing model otomatis (mis. Vivo V80 Lite): semua varian warna/memori, baris PO ikut dihitung
   if (item.key==='vivo') return normalizeBrandKey(r[3])==='VIVO' && !r[10]; // baris PO (Ket PO = PO) tidak dihitung, sama dengan laporan
   if (item.key==='vivo3jt') return normalizeBrandKey(r[3])==='VIVO' && !r[10] && Math.abs(r[5])>item.minVal; // Vivo 3Juta+: batas value TANPA pajak (exc_tax) di atas 2.999.999, sama dengan laporan (tidak diubah)
-  if (item.key==='indosat') return operatorBrandLabel(r[3])==='Indosat' && indosatRacingOk(r[7]); // Racing Indosat: hanya artikel berawalan "INDOSAT-PLATINUM" , "IM3 PLATINUM" atau "ESIM-INDOSAT-PLATINUM" (eSIM Platinum ikut dihitung); eSIM, Platinum Plus & Nomor Baru/prepaid tidak dihitung. Value = kolom price per baris.
-  if (item.key==='xl') return operatorBrandLabel(r[3])==='XL Axiata';
-  if (item.key==='telkomsel') return operatorBrandLabel(r[3])==='Telkomsel';
+  if (item.key==='indosat') return racingOpProv(r)==='Indosat' && indosatRacingOk(r[7]); // Racing Indosat: hanya artikel berawalan "INDOSAT-PLATINUM" , "IM3 PLATINUM" atau "ESIM-INDOSAT-PLATINUM" (eSIM Platinum ikut dihitung); eSIM, Platinum Plus & Nomor Baru/prepaid tidak dihitung. Value = kolom price per baris.
+  if (item.key==='xl') return racingOpProv(r)==='XL Axiata';
+  if (item.key==='telkomsel') return racingOpProv(r)==='Telkomsel';
   if (item.dynamic && item.brand==='XIAOMI') return normalizeBrandKey(r[3])==='XIAOMI' && /note\s*-?\s*17/i.test(String(r[7]==null?'':r[7])); // Racing Xiaomi: hanya seri Redmi Note 17 series
   if (item.dynamic && item.brand==='INFINIX') return normalizeBrandKey(r[3])==='INFINIX' && /note\s*-?\s*60\s*-?\s*pro|note\s*-?\s*edge/i.test(String(r[7]==null?'':r[7])); // Racing Infinix: hanya Note 60 Pro series (PRO ONLY) & Note Edge series
   if (item.dynamic && item.brand) return normalizeBrandKey(r[3])===item.brand; // brand lain di OMZET PER BRAND
@@ -8063,6 +8090,7 @@ function parseRacingSheet(trows){
       if (m && !/^TARGET\b/.test(m[1]) && brandWords.some(function(b){ return new RegExp('(^|[^A-Z0-9])'+b+'([^A-Z0-9]|$)').test(m[1]); })){
         const k = racingKeyFromName(m[1]);
         if (k){ curKey = k; const o = out.notes[k] = out.notes[k] || {titles:[], lines:[]}; o.titles.push(t); return; }
+        curKey = null; return; // judul racing yang tidak dipakai (mis. V80 Lite): bloknya diabaikan, jangan menempel ke blok sebelumnya
       }
       if (curKey){
         if (/^PARAMETER$/i.test(t) || /^HARI ESTIMASI/i.test(t)) return; // parameter angka Samsung dibaca terpisah
@@ -8147,7 +8175,7 @@ function racingCompute(key, d){
   const elapsed = sameAsStore ? d.distinctDays : (asOf<start ? 0 : calendarDaysInclusive(start, asOf));
   const remain = Math.max(0, totalDays-elapsed);
   const factor = sameAsStore ? (isProjectionMode() && d.distinctDays>0 ? d.dim/d.distinctDays : 1) : ((hasPeriod && elapsed>0) ? totalDays/elapsed : 0);
-  const stores = (d.stores||[]).filter(s=>!racingStoreExcludedFor(item, s.site_desc) || (item.auto && (function(){ const t = racingStoreTarget(s.site_desc, s.site_code)[key] || {}; return (t.q>0 || t.pu>0); })())).sort((a,b)=>String(a.site_desc).localeCompare(String(b.site_desc),'id')); // Racing brand, Operator & Boltech: toko channel Erablue/Operator/JB tidak ikut racing (di-take out)
+  const stores = (d.stores||[]).filter(s=>!racingStoreExcludedFor(item, s.site_desc) || ((item.key==='vivo' || item.key==='vivo3jt' || item.auto) && (function(){ const t = racingStoreTarget(s.site_desc, s.site_code)[key] || {}; return (t.q>0 || t.pu>0); })())).sort((a,b)=>String(a.site_desc).localeCompare(String(b.site_desc),'id')); // Racing brand, Operator & Boltech: toko channel Erablue/Operator/JB tidak ikut racing (di-take out)
   const byCode = {}; const agg = {};
   stores.forEach(s=>{ byCode[s.site_code]=s; byCode[s.site_desc]=s; agg[s.site_code]={v:0,q:0}; });
   const srcRecs = sameAsStore ? (d.filtered||[]) : (raw.records||[]);
@@ -8566,7 +8594,7 @@ function racingOpStoreBox(store, recs, label, sub, subFn, provs){
   const subType = sub==='type';
   const rows = (recs||[]).filter(function(r){
     if (r[1]!==store.site_code && r[1]!==store.site_desc) return false;
-    if (provs){ if (r[2]!=='Operator' || provs.indexOf(operatorBrandLabel(r[3]))===-1 || !racingOpCounts(r)) return false; }
+    if (provs){ if (r[2]!=='Operator' || provs.indexOf(racingOpProv(r))===-1 || !racingOpCounts(r)) return false; }
     return true;
   });
   const tabs = '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0 6px;"><span style="font-weight:800;font-size:11px;color:var(--green);">'+escapeHtml(store.site_desc)+'</span>'
@@ -9413,7 +9441,7 @@ function capCardCanvas(card){
   }
   if (!wraps.length){ // slide lain: tidak diubah, sama persis seperti sebelumnya
     const rdy = (document.fonts && document.fonts.ready) ? document.fonts.ready.catch(function(){}) : Promise.resolve();
-    return rdy.then(function(){ return html2canvas(card, {backgroundColor: currentBgColor(), scale: capImgScale(card.offsetWidth, card.offsetHeight), useCORS: true, letterRendering: true, onclone: function(doc, el){ capHideCtl(doc); capFlattenDetails(doc); sanitizeCaptureColors(el); try{ doc.body.style.textRendering = 'geometricPrecision'; doc.body.style.webkitFontSmoothing = 'antialiased'; }catch(e){} }, ignoreElements: function(el){ return !!(el.classList && el.classList.contains('achv-panel')); }}); });
+    return rdy.then(function(){ return html2canvas(card, {backgroundColor: currentBgColor(), scale: capImgScale(card.offsetWidth, card.offsetHeight), useCORS: true, letterRendering: true, onclone: function(doc, el){ capCrispStyle(doc); capHideCtl(doc); capFlattenDetails(doc); sanitizeCaptureColors(el); try{ doc.body.style.textRendering = 'geometricPrecision'; doc.body.style.webkitFontSmoothing = 'antialiased'; }catch(e){} }, ignoreElements: function(el){ return !!(el.classList && el.classList.contains('achv-panel')); }}); });
   }
   const scale = capImgScale(W, H);
   const ready = (document.fonts && document.fonts.ready) ? document.fonts.ready.catch(function(){}) : Promise.resolve();
@@ -9422,7 +9450,7 @@ function capCardCanvas(card){
     windowWidth: wraps.length ? W + 80 : Math.max(window.innerWidth, card.offsetWidth + 40),
     ignoreElements: function(el){ return !!(el.classList && el.classList.contains('achv-panel')); },
     onclone: function(doc, el){
-      capHideCtl(doc); capFlattenDetails(doc);
+      capCrispStyle(doc); capHideCtl(doc); capFlattenDetails(doc);
       try{
         doc.body.style.textRendering = 'geometricPrecision';
         doc.body.style.webkitFontSmoothing = 'antialiased';
