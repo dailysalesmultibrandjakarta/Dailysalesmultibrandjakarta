@@ -9049,6 +9049,8 @@ function renderBrandRow(d){
         +'<div class="mini-row"><span class="k">Target</span><span class="v hl">'+editableNum(t, canEditTargets(), 'brand', b.key)+'</span></div>'
         
         +'<div class="mini-row"><span class="k">Qty</span><span class="v">'+fmt(row.qty)+'</span></div>'
+        +'<div class="mini-row" title="Penjualan (Value) brand ini di bulan lalu"><span class="k">Bln Lalu</span><span class="v">'+((d.growth&&d.growth.hasData&&d.growth.brand[b.key]&&(d.growth.brand[b.key].omzet||d.growth.brand[b.key].qty))?fmt(d.growth.brand[b.key].omzet):'-')+'</span></div>'
+        +'<div class="mini-row" title="Qty brand ini di bulan lalu"><span class="k">Qty Bln Lalu</span><span class="v">'+((d.growth&&d.growth.hasData&&d.growth.brand[b.key]&&(d.growth.brand[b.key].omzet||d.growth.brand[b.key].qty))?fmt(d.growth.brand[b.key].qty):'-')+'</span></div>'
         +'<div class="mini-row" title="Pertumbuhan / penurunan Value dibanding bulan lalu"><span class="k">vs Bln Lalu</span><span class="v">'+trendPctSpan(growthCalc(d, row, d.growth&&d.growth.brand[b.key]).val)+'</span></div>'
       +'</div>'
       +'<div class="brand-store-btn" onclick="event.stopPropagation();toggleBrandStore(\''+b.key+'\')" title="Lihat pencapaian by Store brand ini">📊 Pencapaian by Store</div>'
