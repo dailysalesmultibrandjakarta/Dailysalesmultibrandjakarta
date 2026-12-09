@@ -1650,7 +1650,7 @@ let state = {
   vlMode: 'real', // Vidio Lite di slide Handphone by Store: 'real' (Qty Vidio Lite / Qty Device) | 'adj' (Tablet di-take out, 1 invoice = 1 Device)
   catSimOn: false, catSimStore: null, catSimMode: 'ar', simByTsh: false, opSimPct: 100, opSimSel: 1, catSimTarget: {Accessories:150, Operator:25}, rcSimOn: false, rcSimTarget: 0, rcSimTgt: {}, rcSimMode: 'ar', rcSimPct: 0, // Simulasi Target AR Repair Contract (tombol 🎯 di popup Repair Contract by Store)
   catRcTakeOut: false, // true = rincian Repair Contract TANPA unit Device/CE borongan (satu invoice berisi >=3 unit Device/handphone; RC tetap dihitung)
-  catOpView: 'racing', biLo: 3, biHi: null, biStore: null, biBrSel: [], biSort: 'tot', biInvF: 'all', biView: 'main', biQ: '', biBrand: '', biListRange: false, // popup Racing Operator: tampilan 'racing' | 'bi' (HP Bebas Internet per area & range harga)
+  catOpView: 'racing', biLo: 3, biHi: null, biStore: null, biBrSel: [], biSort: 'tot', biInvF: 'all', biView: 'main', biQ: '', biBrand: '', biListRange: false, biTypeOpen: false, // popup Racing Operator: tampilan 'racing' | 'bi' (HP Bebas Internet per area & range harga)
   catOpOpen: false, // true = popup Tabel Operator (XL / Indosat / Telkomsel per toko: Target, MTD, Estimasi, GAP, %) terbuka
   topEroSel: null, // nama ERO yang diklik di slide TOP 10 BY ERO -> menampilkan top 10 penjualan ERO tsb
   topEroBy: 'val', // urutan top 10 penjualan ERO: 'val' (omzet) | 'qty'
@@ -6823,7 +6823,8 @@ function biDevMap(){ if (!_biMap){ _biMap = {}; BI_DEVICES.forEach(function(x){ 
 function biHiV(){ return (state.biHi===null || state.biHi===undefined || state.biHi==='') ? Infinity : Number(state.biHi); }
 function biInRange(srp){ return srp>=Number(state.biLo)*1e6 && srp<biHiV()*1e6; }
 function biRangeText(){ return biHiV()===Infinity ? state.biLo+' jt ke atas' : state.biLo+' – '+state.biHi+' jt'; }
-function biOpen(){ state.catOpView = 'bi'; state.biView = 'main'; state.opSel = null; state.biStore = null; render(); }
+function biTypeToggle(){ state.biTypeOpen = !state.biTypeOpen; render(); }
+function biOpen(){ state.biTypeOpen = false; state.catOpView = 'bi'; state.biView = 'main'; state.opSel = null; state.biStore = null; render(); }
 function biBack(){ state.catOpView = 'racing'; render(); }
 function biSet(k, v){ const t = String(v).trim().replace(',','.'); if (k==='lo'){ if (t!=='' && isFinite(Number(t))) state.biLo = Number(t); } else { state.biHi = (t==='' ? null : (isFinite(Number(t)) ? Number(t) : state.biHi)); } state.biStore = null; render(); }
 function biPreset(v){ const p = BI_PRESETS[Number(v)]; if (!p) return; state.biLo = p[0]; state.biHi = p[1]; state.biStore = null; render(); }
@@ -6911,6 +6912,7 @@ function renderBiList(){
     +'<div class="cat-note">Sumber: file LIST_DEVICE_BEBAS_INTERNET_share.xlsx (sheet LIST DEVICE, '+BI_DEVICES.length+' SKU). Segmen &amp; paket mengikuti SRP: 3&ndash;5 jt = XL 5G+ Bebas Internet-3M (voucher 145.000), 5&ndash;9 jt = 6M (272.500), &ge;9 jt = 12M (515.000). Gunakan kotak cari dan filter brand untuk mempersempit; daftar otomatis mengikuti Range SRP yang dipilih di atas.</div>'
   +'</div></div>';
 }
+const BI_START_DATE = '2026-12-07'; // batas awal tanggal penjualan yang dihitung di slide HP Bebas Internet
 function renderCatOpBI(d){
   if (state.biView==='list') return renderBiList();
   const map = biDevMap(), f = state.rawFull;
@@ -6918,7 +6920,8 @@ function renderCatOpBI(d){
   const byCode = {}; stores.forEach(function(st){ byCode[st.site_code]=st; byCode[st.site_desc]=st; });
   const agg = {}; stores.forEach(function(st){ agg[st.site_code] = {rg:0, tot:0, stk:0, pk:[0,0,0], sold:{}, stock:{}, day:{}, pakai:0, tidak:0}; });
   const models = {}, areaSet = {};
-  const fr = d.filtered || [];
+  // Slide HP Bebas Internet: hanya hitung penjualan mulai BI_START_DATE (program efektif 07 Des 2026), walau filter dashboard lebih awal.
+  const fr = (d.filtered || []).filter(function(r){ return String(r[0]) >= BI_START_DATE; });
   const noArt = fr.length>0 && fr[0].length<14;
   fr.forEach(function(r){
     const st = byCode[r[1]]; if (!st) return;
@@ -7043,16 +7046,18 @@ function renderCatOpBI(d){
     + areas.map(function(a){ const v = listF.reduce(function(t,m){ return t+(m.ar[a]||0); },0); return '<td style="background:var(--sub);font-weight:800;">'+(v?fmt(v):'<span style="color:var(--muted);">-</span>')+'</td>'; }).join('')+'</tr>';
   const brChip = function(b){ const on = brSel.indexOf(b)>=0; return '<button class="pv-btn'+(on?' on':'')+'" onclick="biBrToggle(decodeURIComponent(\''+encodeURIComponent(b).replace(/\'/g,'%27')+'\'))" title="Klik untuk menampilkan / menyembunyikan brand ini">'+escapeHtml(b)+' <span style="opacity:.75;">('+fmt(brTot[b])+')</span></button>'; };
   const brBar = list.length ? '<div class="pv-ctl" style="flex-wrap:wrap;gap:6px;margin:4px 10px 6px;"><span style="font-size:11px;color:var(--muted);">Brand:</span><button class="pv-btn'+(brSel.length?'':' on')+'" onclick="biBrAll()">Semua ('+brNames.length+')</button>'+brNames.map(brChip).join('')+'</div>' : '';
-  const listTitle = '<div class="cat-detail-title" style="margin-top:10px;"><span>📋 Tipe HP Bebas Internet terjual &ndash; SRP '+biRangeText()+' <span style="font-weight:400;color:var(--muted);">('+listF.length+' tipe'+(brSel.length?' dari '+list.length:'')+' &middot; per area)</span></span></div>'+brBar;
+  const listTitleOpen = '<div class="cat-detail-title" style="margin-top:10px;"><span>📋 Tipe HP Bebas Internet terjual &ndash; SRP '+biRangeText()+' <span style="font-weight:400;color:var(--muted);">('+listF.length+' tipe'+(brSel.length?' dari '+list.length:'')+' &middot; per area)</span></span><span class="x cap-hide" style="border:1px solid var(--border);" onclick="biTypeToggle()" title="Sembunyikan tabel ini">&minus;</span></div>'+brBar;
+  // Default tersembunyi: baris ringkas dengan ikon + (class cap-hide => tidak ikut tercapture). Tabel baru tampil & tercapture setelah dibuka.
+  const listTitle = state.biTypeOpen ? listTitleOpen : '<div class="cat-detail-title cap-hide" style="margin-top:10px;"><span style="display:flex;align-items:center;gap:8px;"><span class="x" style="border:1px solid var(--border);cursor:pointer;" onclick="biTypeToggle()" title="Tampilkan tipe HP terjual per area">+</span><span style="font-weight:400;color:var(--muted);">Tipe HP Bebas Internet terjual &ndash; SRP '+biRangeText()+' ('+listF.length+' tipe &middot; per area)</span></span></div>';
   const note = 'HP yang dihitung = HP di daftar program Bebas Internet (cocok lewat kode material). Range memakai SRP HP dari daftar; batas bawah termasuk, batas atas tidak (3&ndash;5 jt = 3.000.000 s/d 4.999.999). Segmen resmi program: 3&ndash;5 jt = paket 3M, 5&ndash;9 jt = 6M, &ge;9 jt = 12M. <b>Klik nama toko</b> untuk melihat barang HP program di toko itu: stok sekarang (sheet Stock) dan terjual pada periode terpilih. Total HP BI = semua HP program (semua range). Paket XL BI = qty material 2500020982 (3M), 2500020731 (6M), 2500020732 (12M); Attach % = Paket &divide; Total HP BI (indikasi saja). <b>Pakai / Tidak pakai</b> dicek <b>per hari</b> (input paket XL di POS dan HP di POS device berbeda, jadi tidak bisa per nomor invoice): HP program yang terjual di suatu hari dibandingkan dengan qty paket XL BI di hari yang sama, dicocokkan per jenis paket sesuai segmen SRP. Contoh: 4 HP 5G terjual dan paket XL BI hari itu 3 &rarr; 3 pakai, 1 tidak pakai.';
   return '<div class="cat-overlay" onclick="if(event.target===this)closeCatOperator()">'
     +'<div class="cat-detail" style="max-width:min(1700px,98vw);">'
-    +'<div class="cat-detail-title"><span>📱 HP Bebas Internet XL 5G+ per Area &amp; Range Harga</span><span style="display:flex;gap:6px;align-items:center;"><span class="x cap-hide" style="border:1px solid var(--border);" onclick="captureCatPopup()" title="Simpan semua data sebagai gambar">📸</span><span class="x" style="border:1px solid var(--border);" onclick="biBack()">⬅ Racing Operator</span><span class="x" onclick="closeCatOperator()" title="Tutup (Esc)">✕ Tutup</span></span></div>'
+    +'<div class="cat-detail-title"><span>📱 HP Bebas Internet XL 5G+ per Area &amp; Range Harga <span style="font-weight:400;color:var(--muted);font-size:.8em;">(penjualan mulai 07 Des 2026)</span></span><span style="display:flex;gap:6px;align-items:center;"><span class="x cap-hide" style="border:1px solid var(--border);" onclick="captureCatPopup()" title="Simpan semua data sebagai gambar">📸</span><span class="x" style="border:1px solid var(--border);" onclick="biBack()">⬅ Racing Operator</span><span class="x" onclick="closeCatOperator()" title="Tutup (Esc)">✕ Tutup</span></span></div>'
     +ctl
     +(noArt ? '<div class="cat-hint">ℹ Data belum memuat kode material. Muat ulang Master Data (upload file terbaru) supaya analisis ini terisi.</div>' : '')
     +(rows.length ? '<div class="pivot-wrap"><table class="pivot-tbl op-tbl"><thead>'+head+'</thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table></div>' : '<div class="cat-hint">Belum ada data di rentang tanggal terpilih.</div>')
     +listTitle
-    +(list.length ? '<div class="pivot-wrap" style="max-height:380px;overflow:auto;"><table class="pivot-tbl op-tbl"><thead>'+lh+'</thead><tbody>'+lbF+'</tbody><tfoot>'+lfoot+'</tfoot></table></div>' : '<div class="cat-hint">Belum ada penjualan HP program Bebas Internet di range ini.</div>')
+    +(!state.biTypeOpen ? '' : list.length ? '<div class="pivot-wrap" style="max-height:380px;overflow:auto;"><table class="pivot-tbl op-tbl"><thead>'+lh+'</thead><tbody>'+lbF+'</tbody><tfoot>'+lfoot+'</tfoot></table></div>' : '<div class="cat-hint">Belum ada penjualan HP program Bebas Internet di range ini.</div>')
     +'<div class="cat-note">'+note+'</div>'
   +'</div></div>';
 }
