@@ -428,6 +428,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   .store-tbl{table-layout:auto;}
   /* PERFORMANCE STORE: penyajian sama dengan popup "Pencapaian by Store" di PENCAPAIAN BY BRAND (grid, header 2 baris, data rata tengah, nama toko rata kiri). Hanya tabel utama (child langsung) - tabel rincian kategori di dalamnya tidak terpengaruh. */
   table.store-perf-tbl{border-collapse:collapse;width:100%;}
+  /* Tab AGING: tabel dipadatkan agar semua kolom muat tanpa geser kiri/kanan */
+  .stk-age-fit{overflow-x:hidden !important;}
+  .stk-age-fit table.store-perf-tbl{width:100%;font-size:10.5px !important;}
+  .stk-age-fit table.store-perf-tbl>thead>tr>th{padding:4px 2px !important;white-space:normal !important;font-size:9.5px;line-height:1.15;}
+  .stk-age-fit table.store-perf-tbl>tbody>tr>td:not([colspan]),.stk-age-fit table.store-perf-tbl>tfoot>tr>td:not([colspan]),.stk-age-fit table.store-perf-tbl>tbody>tr.area-hdr>td:not([colspan]){padding:4px 2px !important;}
+  .stk-age-fit table.store-perf-tbl>tbody>tr>td.cat-nm:not([colspan]),.stk-age-fit table.store-perf-tbl>tfoot>tr>td.cat-nm:not([colspan]){white-space:normal !important;word-break:normal;line-height:1.2;padding-left:4px !important;}
+  .stk-age-fit .sp-pill{padding:2px 5px !important;min-width:0 !important;width:auto !important;display:inline-block;}
   table.store-perf-tbl>thead>tr>th{border:1px solid rgba(150,150,150,.75);padding:6px 8px;background:var(--sub);color:var(--green);font-weight:800;text-align:center !important;vertical-align:middle;font-variant-numeric:tabular-nums;white-space:nowrap;}
   table.store-perf-tbl>tbody>tr>td:not([colspan]){border:1px solid rgba(150,150,150,.5);padding:4px 8px;text-align:center !important;vertical-align:middle;font-variant-numeric:tabular-nums;white-space:nowrap;}
   table.store-perf-tbl>tbody>tr>td.cat-nm:not([colspan]),table.store-perf-tbl>thead>tr>th.cat-nm{text-align:left !important;}
@@ -940,6 +947,7 @@ body.theme-soft .stk-pv table.pivot-tbl.pv-hp tr.pv-store td[style*="background:
 <body>
 <div id="app"></div>
 <input type="file" id="fileInput" accept=".xlsx,.xls" onchange="handleFileUpload(event)">
+<input type="file" id="stockFileInput" accept=".xlsx,.xls" onchange="stockUpload(event)" style="display:none">
 <input type="file" id="payFileInput" accept=".xlsx,.xls" onchange="payUpload(event)" style="display:none">
 
 
@@ -1673,6 +1681,7 @@ let state = {
   catTypeQ: '', // kata kunci pencarian tipe/barang di tampilan by Tipe
   catDetailKey: null, // kategori yang sedang dibuka rincian pencapaian by Store & by Sales Leader di kartu OMZET PER KATEGORI (null = tertutup)
   brandStoreKey: null, // key brand yang sedang dibuka popup pencapaian by Store (gaya OMZET PER KATEGORI)
+  poKey: null, poSel: null, // popup monitoring Pre Order (key brand: OPPO | XIAOMI) & toko yang dibuka rinciannya
   brandPivotKey: null, // key brand yang sedang dibuka popup "📊 By ERO" (pivot Store + ERO per brand)
   brandPivotShowEro: true, // true = tampilkan baris ERO di bawah tiap toko pada pivot brand
   brandStoreSub: 'ero', // sub-tampilan di bawah toko yang diklik di popup brand: 'ero' | 'type'
@@ -1951,6 +1960,87 @@ function extractMonthNumFromSheetName(name){
 // Dipanggil sekali per sheet Target yang ada di file (bisa lebih dari satu, satu per bulan).
 // Kode artikel disamakan formatnya: sheet Stock memakai kode ber-nol di depan (000000008100305535) sedangkan Master Data tanpa nol (8100305535).
 // Tanpa ini stok tidak bisa disambungkan ke data penjualan (klasifikasi Device/Aksesoris & DOS jadi salah).
+/* Iterasi sel sheet besar tanpa membuat array 1 juta baris (hemat memori). Mendukung sheet dense (array baris) maupun sparse. */
+function stockIterCells(ws, startRow, cols, cb){
+  const ref = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1');
+  const dense = ws['!data'] || (Array.isArray(ws) ? ws : null);
+  const n = cols.length, v = new Array(n);
+  for (let r=startRow; r<=ref.e.r; r++){
+    if (dense){
+      const row = dense[r]; if (!row) continue;
+      for (let j=0;j<n;j++){ const c = cols[j]; const cell = c>=0 ? row[c] : null; v[j] = cell ? cell.v : null; }
+    } else {
+      for (let j=0;j<n;j++){ const c = cols[j]; const cell = c>=0 ? ws[XLSX.utils.encode_cell({r:r,c:c})] : null; v[j] = cell ? cell.v : null; }
+    }
+    cb.apply(null, v);
+  }
+}
+/* Parser sheet Stock (dipakai untuk sheet "Stock" di Master Data MAUPUN file terpisah Stock.xlsx).
+   Header dicari berdasar NAMA: Plant & Article wajib; Article Description, Brand Name, Quantity, Batch, Tanggal opsional.
+   - Ada kolom Quantity -> qty = jumlah Quantity; tanpa Quantity -> 1 baris = 1 unit (format nomor seri).
+   - Ada kolom Batch -> data AGING ikut dibuat.
+   Baris digabung per Plant + Article. Brand kosong diisi belakangan dari Master Data (artikel yang sama). */
+function parseStockWs(ws){
+  if (!ws || !ws['!ref']) return null;
+  const head = XLSX.utils.sheet_to_json(ws, {header:1, defval:null, raw:true, range:'A1:Z25'});
+  let hi = -1, nm = [];
+  for (let i=0;i<Math.min(head.length,20);i++){
+    nm = (head[i]||[]).map(c => c!=null ? String(c).trim().toLowerCase() : '');
+    if (nm.includes('plant') && nm.includes('article')){ hi = i; break; }
+  }
+  if (hi===-1) return null;
+  const cP = nm.indexOf('plant'), cA = nm.indexOf('article'), cD = nm.indexOf('article description'),
+        cB = nm.indexOf('brand name')!==-1 ? nm.indexOf('brand name') : nm.indexOf('brand'),
+        cQ = nm.indexOf('quantity')!==-1 ? nm.indexOf('quantity') : nm.indexOf('qty'), cBt = nm.indexOf('batch');
+  let cT = nm.findIndex(n => /tanggal|^date|update/.test(n));
+  if (cT===-1 && !nm[7]) cT = 7; // format lama: tanggal stok di sel H2 tanpa judul kolom
+  const agg = {}, order = [], ag = {}, agOrder = [];
+  stockIterCells(ws, hi+1, [cP, cA, cD, cB, cQ, cBt], function(vP, vA, vD, vB, vQ, vBt){
+    if (vP==null || vA==null) return;
+    const pl = String(vP).trim(), ar = normArticle(vA); if (!pl || !ar) return;
+    const q = cQ!==-1 ? (Number(vQ)||0) : 1; if (!q) return;
+    const k = pl+'|'+ar; let g = agg[k];
+    if (!g){ g = agg[k] = [pl, ar, vD!=null ? String(vD).trim() : '', vB!=null ? String(vB).trim() : '', 0]; order.push(k); }
+    else { if (!g[2] && vD!=null) g[2] = String(vD).trim(); if (!g[3] && vB!=null) g[3] = String(vB).trim(); }
+    g[4] += q;
+    if (cBt!==-1){
+      const bd = stockBatchDate(vBt), ak = k+'|'+bd; let h = ag[ak];
+      if (!h){ h = ag[ak] = [pl, ar, bd, 0]; agOrder.push(ak); }
+      h[3] += q;
+    }
+  });
+  let sdate = '', stime = '';
+  const dv = cT!==-1 ? (head[hi+1]||[])[cT] : null;
+  if (dv!=null && dv!==''){
+    sdate = excelDateToISO(dv) || '';
+    if (typeof dv === 'number'){ try{ const pc = XLSX.SSF.parse_date_code(dv); if (pc && (pc.H||pc.M||pc.S)) stime = String(pc.H).padStart(2,'0')+':'+String(pc.M).padStart(2,'0')+':'+String(Math.round(pc.S)%60).padStart(2,'0'); }catch(e){} }
+    else { const tm = String(dv).match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/); if (tm) stime = tm[1].padStart(2,'0')+':'+tm[2]+':'+(tm[3]||'00'); }
+  }
+  return {rows: order.map(function(k){ return agg[k]; }), aging: cBt!==-1 ? agOrder.map(function(k){ return ag[k]; }) : null, date: sdate, time: stime};
+}
+/* Batch stok = YYMMDD + 4 angka urut (mis. 1907030002 -> 03-07-2019). Dua angka depan tahun, dua berikutnya bulan, dua berikutnya tanggal. */
+function stockBatchDate(b){
+  const t = String(b==null?'':b).trim(); if (!/^\d{6}/.test(t)) return '';
+  const yy = +t.slice(0,2), mm = +t.slice(2,4), dd = +t.slice(4,6);
+  if (mm<1 || mm>12 || dd<1 || dd>31) return '';
+  const y = 2000+yy, dt = new Date(Date.UTC(y,mm-1,dd)); if (dt.getUTCMonth()!==mm-1) return '';
+  return y+'-'+String(mm).padStart(2,'0')+'-'+String(dd).padStart(2,'0');
+}
+/* Baca workbook master data: sheet Stock (bisa ~1 juta baris) dibaca terpisah (mode dense) supaya tidak menghabiskan memori browser dan tidak menggagalkan pembacaan Master Data. */
+function readMasterWb(u8){
+  let names = null;
+  try{ names = XLSX.read(u8, {type:'array', bookSheets:true}).SheetNames; }catch(e){}
+  if (!names) return XLSX.read(u8, {type:'array'});
+  const stockName = names.find(n => n.trim().toLowerCase()==='stock') || names.find(n => /stock/i.test(n) && !/target/i.test(n));
+  if (!stockName) return XLSX.read(u8, {type:'array'});
+  const wb = XLSX.read(u8, {type:'array', sheets:names.filter(n => n!==stockName)});
+  try{
+    const sw = XLSX.read(u8, {type:'array', sheets:[stockName], dense:true});
+    wb.Sheets[stockName] = sw.Sheets[stockName];
+    if (wb.SheetNames.indexOf(stockName)===-1) wb.SheetNames.push(stockName);
+  }catch(e){ console.warn('Sheet Stock gagal dibaca:', e); try{ wb.__stockError = String(e && e.message || e); }catch(_){} }
+  return wb;
+}
 function normArticle(v){ const t = String(v==null?'':v).trim(); return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/,'') : t; }
 function parseTargetSheetRows(trows){
   const targets = emptyTargets();
@@ -2086,11 +2176,14 @@ function parseWorkbook(wb, fileName){
   const col = masterHeader.colMap;
 
   const records = [];
+
+  const poRows = []; // baris Pre Order dari kolom Ket PO: [tgl, toko, kunciBrand, qty, omzet, namaBarang, ketPO]
   let cnpRows = 0; const cnpInvSet = {}; // diagnostik penanda CNP
   const sapCodes = {};
   const tshByArea = {}; // AREA -> nama TSH (kolom TSH sheet By Area)
   const areaByStore = {}; // site_desc -> nama area (dari kolom 'by area' di Master Data / sheet 'By Area ...')
   const categoriesSeen = new Set();
+  const artBrandMap = {}; // artikel -> brand (dari Master Data)
   const soldMap = {}, devMap = {}; // penjualan per (tanggal, toko, article) utk DOS di Stock Monitoring
   for (let i=headerIdx+1;i<dataRows.length;i++){
     const row = dataRows[i];
@@ -2132,8 +2225,22 @@ function parseWorkbook(wb, fileName){
     const dateISO = excelDateToISO(row[col.order_date]);
     if (!dateISO || !siteDesc || !category) continue;
     categoriesSeen.add(category);
+    if (brand && col.article!==-1 && row[col.article]!=null){ const _na = normArticle(row[col.article]); if (_na && !artBrandMap[_na]) artBrandMap[_na] = brand; } // brand per artikel, dipakai sheet Stock format nomor seri
     if (col.by_area!==-1 && row[col.by_area]!=null && !areaByStore[siteDesc]){ const _ar = String(row[col.by_area]).trim().toUpperCase().replace(/\s+/g,' '); if (_ar && isValidAreaName(_ar)) areaByStore[siteDesc] = _ar; }
     const itemName = col.item_name!==-1 && row[col.item_name]!=null? String(row[col.item_name]).trim() : '';
+    // PRE ORDER (Xiaomi 18 Series / Reno 17): dibaca dari kolom "Ket PO" di Master Data, dikumpulkan SEBELUM filter PO(N)/PO iPhone di bawah
+    // supaya penjualan pre order tetap terbaca. Cocok bila Ket PO berlabel PO/Pre Order dan memuat nama produk, atau Ket PO berlabel PO + nama barang cocok.
+    const _ketPO = col.ket_po!==-1 && row[col.ket_po]!=null ? String(row[col.ket_po]).trim() : '';
+    if (_ketPO && !/^\s*NON[\s_-]*PO/i.test(_ketPO)){
+      const _poLabel = /(^|[^A-Za-z])(PO|PRE[\s_-]*ORDER)([^A-Za-z]|$)/i.test(_ketPO);
+      for (const _pk in PREORDER_DEFS){
+        const _pd = PREORDER_DEFS[_pk];
+        if ((_poLabel && _pd.re.test(_ketPO)) || (_poLabel && itemName && _pd.re.test(itemName) && normalizeBrandKey(brand)===_pk)){
+          poRows.push([dateISO, siteDesc, _pk, qty, omzet, itemName || _ketPO, _ketPO]);
+          break;
+        }
+      }
+    }
     // Item PO (N) (nama barang memuat "PO(N)" / "PO (N)", mis. VIVO V80 8/512GB GREEN PO(N)) TIDAK dihitung di dashboard (qty, value, AR, SOB, racing, stock/DOS).
     if (/PO\s*\(\s*N\s*\)/i.test(itemName)) continue;
     // site_desc dipakai langsung sebagai kunci "toko" di seluruh dashboard (tidak ada site_code terpisah di master data ini)
@@ -2327,31 +2434,13 @@ function parseWorkbook(wb, fileName){
     }
   }
 
-  /* ---- Stock: sheet "Stock" (Plant | Nama Toko | Article | Article Description | Brand Name | Quantity). Tanggal stock opsional di sel H2. ---- */
+  /* ---- Stock: sheet "Stock" di Master Data (cadangan). Bila file Stock.xlsx tersedia, data itu yang dipakai (lihat applyExtStock). ---- */
   let stockObj = null;
-  if (stockSheetName && STOCK_ALLOWED){
-    const srows = XLSX.utils.sheet_to_json(wb.Sheets[stockSheetName], {header:1, defval:null, raw:true});
-    let hi = -1, nm = [];
-    for (let i=0;i<Math.min(srows.length,20);i++){
-      nm = (srows[i]||[]).map(c => c!=null ? String(c).trim().toLowerCase() : '');
-      if (nm.includes('plant') && nm.includes('article') && nm.includes('quantity')){ hi = i; break; }
-    }
-    if (hi!==-1){
-      const cP = nm.indexOf('plant'), cA = nm.indexOf('article'), cD = nm.indexOf('article description'), cB = nm.indexOf('brand name'), cQ = nm.indexOf('quantity');
-      const srowsOut = [];
-      for (let i=hi+1;i<srows.length;i++){
-        const r = srows[i]; if (!r || r[cP]==null || r[cA]==null) continue;
-        srowsOut.push([String(r[cP]).trim(), normArticle(r[cA]), cD!==-1&&r[cD]!=null ? String(r[cD]).trim() : '', cB!==-1&&r[cB]!=null ? String(r[cB]).trim() : '', Number(r[cQ])||0]);
-      }
-      let sdate = '', stime = ''; const dv = (srows[hi+1]||[])[7]; if (dv!=null && dv!=='') sdate = excelDateToISO(dv) || '';
-      // Jam update stok (untuk kartu LAST UPDATE): dari bagian pecahan serial Excel di sel H2, atau teks "yyyy-mm-dd hh:mm:ss"
-      if (dv!=null && dv!==''){
-        if (typeof dv === 'number'){ try{ const pc = XLSX.SSF.parse_date_code(dv); if (pc && (pc.H||pc.M||pc.S)) stime = String(pc.H).padStart(2,'0')+':'+String(pc.M).padStart(2,'0')+':'+String(Math.round(pc.S)%60).padStart(2,'0'); }catch(e){} }
-        else { const tm = String(dv).match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/); if (tm) stime = tm[1].padStart(2,'0')+':'+tm[2]+':'+(tm[3]||'00'); }
-      }
-      stockObj = {rows: srowsOut, date: sdate, time: stime, sold: Object.keys(soldMap).map(function(k){ return soldMap[k]; }), dev: devMap};
-    }
-  }
+  const stockSales = {sold: Object.keys(soldMap).map(function(k){ return soldMap[k]; }), dev: devMap, brand: artBrandMap};
+  if (stockSheetName && STOCK_ALLOWED && wb.Sheets[stockSheetName]) try{
+    const ps = parseStockWs(wb.Sheets[stockSheetName]);
+    if (ps){ ps.rows.forEach(function(r){ if (!r[3]) r[3] = artBrandMap[r[1]] || 'LAINNYA'; }); stockObj = Object.assign(ps, {sold: stockSales.sold, dev: devMap, src: 'sheet Stock (Master Data)'}); }
+  } catch(e){ console.warn('Stock gagal diproses:', e); stockObj = null; }
   const dates = records.map(r=>r[0]).sort();
   const dateMin = dates[0], dateMax = dates[dates.length-1];
   const extraCategories = [...categoriesSeen].filter(c => !CATEGORY_ORDER.includes(c));
@@ -2369,13 +2458,15 @@ function parseWorkbook(wb, fileName){
     : null;
 
   return {
-    records, stores, stock: stockObj, monthlyHistory, brandCards, areas, areaByStore: hasAreaData ? areaByStore : null, tshByArea,
+    records, stores, stock: stockObj, stockSales, monthlyHistory, brandCards, areas, areaByStore: hasAreaData ? areaByStore : null, tshByArea,
     targetsByMonth, monthKeysList, defaultMonthKey,
     racing: racingSheetName ? parseRacingSheet(XLSX.utils.sheet_to_json(wb.Sheets[racingSheetName], {header:1, defval:null, raw:true})) : null,
     targets: targetsByMonth[defaultMonthKey] || targetsByMonth['_default'] || emptyTargets(),
     date_min: dateMin, date_max: dateMax,
     extraCategories,
     hasItemNameColumn,
+    poRows,
+    ketPoColumn: col.ket_po!==-1,
     hasInvoiceColumn,
     cnpInfo: {cols:(col.cnpCols||[]).length, rows:cnpRows, invoices:Object.keys(cnpInvSet).length},
     sapCodes,
@@ -2394,10 +2485,11 @@ function handleFileUpload(evt){
       const data = new Uint8Array(e.target.result);
       // No cellDates:true here on purpose - keep dates as raw Excel serial numbers so
       // excelDateToISO() can decode them with XLSX.SSF.parse_date_code (timezone-safe).
-      const wb = XLSX.read(fixZip64Local(data), {type:'array'});
+      const wb = readMasterWb(fixZip64Local(data));
       try{ payTryWb(wb, file.name, true); }catch(e){}
       const parsed = parseWorkbook(wb, file.name);
       state.rawFull = parsed;
+      applyExtStock();
       state.selectedArea = '';
       state.selectedChains = [];
       state.pickedStores = [];
@@ -2427,6 +2519,62 @@ function handleFileUpload(evt){
   reader.readAsArrayBuffer(file);
 }
 function triggerUpload(){ document.getElementById('fileInput').click(); }
+/* ===== MASTER DATA STOCK: file Stock.xlsx terpisah untuk slide STOCK MONITORING =====
+   Sumber utama stok = Stock.xlsx di folder yang sama (GitHub Pages) atau tombol "Upload Stock" (mode admin).
+   Kolom: Article | Article Description | Plant | Name 1 | Brand Name | Batch | Quantity | SN Fisik (urutan bebas, dicari dari judul kolom).
+   Jika Stock.xlsx tidak ada, dashboard kembali memakai sheet "Stock" di Master Data. */
+const STOCK_FILE = 'Stock.xlsx';
+let EXT_STOCK = null; // {rows, aging, date, time, src}
+function stkStamp(ms){
+  const d = new Date(ms); if (isNaN(d)) return {date:'', time:''};
+  const p = function(n){ return String(n).padStart(2,'0'); };
+  return {date: d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()), time: p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())};
+}
+function readStockFile(u8, name, stampMs){
+  const wb = XLSX.read(u8, {type:'array', dense:true});
+  const sn = wb.SheetNames.find(n => n.trim().toLowerCase()==='stock') || wb.SheetNames.find(n => /stock/i.test(n) && !/target/i.test(n)) || wb.SheetNames[0];
+  const ps = parseStockWs(wb.Sheets[sn]);
+  if (!ps) throw new Error('Kolom "Plant" dan "Article" tidak ditemukan di '+name+'.');
+  if (!ps.date && stampMs){ const st = stkStamp(stampMs); ps.date = st.date; ps.time = st.time; }
+  ps.src = name; return ps;
+}
+function applyExtStock(){
+  const f = state.rawFull; if (!f || !EXT_STOCK) return;
+  const ss = f.stockSales || (f.stock ? {sold: f.stock.sold || [], dev: f.stock.dev || {}, brand: {}} : {sold: [], dev: {}, brand: {}});
+  const br = ss.brand || {};
+  const rows = EXT_STOCK.rows.map(function(r){ return [r[0], r[1], r[2], r[3] || br[r[1]] || 'LAINNYA', r[4]]; });
+  f.stock = {rows: rows, aging: EXT_STOCK.aging, date: EXT_STOCK.date, time: EXT_STOCK.time, sold: ss.sold, dev: ss.dev, src: EXT_STOCK.src};
+  if (state.raw && state.raw !== f) state.raw.stock = f.stock;
+}
+async function autoLoadStock(){
+  try{
+    const resp = await fetch(STOCK_FILE + '?v=' + Date.now(), {cache:'no-store'});
+    if (!resp.ok) return; // tidak ada Stock.xlsx -> pakai sheet Stock di Master Data
+    const lm = Date.parse(resp.headers.get('Last-Modified') || '');
+    const buf = await resp.arrayBuffer();
+    EXT_STOCK = readStockFile(fixZip64Local(new Uint8Array(buf)), STOCK_FILE, isNaN(lm) ? 0 : lm);
+    if (state.rawFull){ applyExtStock(); render(); }
+  }catch(err){ console.warn('Stock.xlsx gagal dibaca:', err); }
+}
+function triggerStockUpload(){ const el = document.getElementById('stockFileInput'); if (el) el.click(); }
+function stockUpload(evt){
+  const file = evt.target.files && evt.target.files[0]; if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(e){
+    busyShow('Membaca master data stock...');
+    setTimeout(function(){
+      try{
+        EXT_STOCK = readStockFile(fixZip64Local(new Uint8Array(e.target.result)), file.name, file.lastModified);
+        if (!state.rawFull) alert('Master data penjualan belum dimuat. Stok akan tampil setelah Master Data dibuka.');
+        applyExtStock(); render();
+      }catch(err){ alert('Gagal membaca file stock: ' + err.message); }
+      evt.target.value = ''; busyHide();
+    }, 80);
+  };
+  reader.onerror = function(){ alert('Gagal membaca file.'); evt.target.value=''; };
+  reader.readAsArrayBuffer(file);
+}
+window.addEventListener('load', autoLoadStock);
 /* ===== AUTO-LOAD: baca Master_Data_Area_Pak_Aris.xlsx dari folder yang sama (GitHub Pages) ===== */
 const AUTO_MASTER_FILE = 'Master_Data_Area_Pak_Aris.xlsx';
 async function autoLoadMaster(){
@@ -2436,10 +2584,11 @@ async function autoLoadMaster(){
     const buf = await resp.arrayBuffer();
     try{ busyShow('Membaca master data...'); }catch(e){}
     await new Promise(function(r){ setTimeout(r, 80); }); // beri waktu browser (Safari/iPhone) menggambar halaman dulu sebelum parsing berat
-    const wb = XLSX.read(fixZip64Local(new Uint8Array(buf)), {type:'array'});
+    const wb = readMasterWb(fixZip64Local(new Uint8Array(buf)));
     try{ payTryWb(wb, AUTO_MASTER_FILE, true); }catch(e){}
     const parsed = parseWorkbook(wb, AUTO_MASTER_FILE);
     state.rawFull = parsed;
+    applyExtStock();
     state.selectedArea = '';
     state.selectedChains = [];
     state.pickedStores = [];
@@ -3399,7 +3548,7 @@ function renderRcBulkInvoices(d, selStore){
 }
 function setCatStoreSub(v){ state.catEroSel = null; state.catStoreSub = (v==='type') ? 'type' : (v==='top') ? 'top' : (v==='bulk') ? 'bulk' : (v==='inv') ? 'inv' : 'ero'; state.catTypeQ = ''; render(); }
 function setCatStoreTopBy(k){ state.catStoreTopBy = (k==='val') ? 'val' : 'qty'; render(); }
-document.addEventListener('keydown', function(e){ if (e.key==='Escape'){ if (state.motoSchemeOpen) closeMotoScheme(); else if (state.samSchemeOpen) closeSamScheme(); else if (state.samSumOpen) closeSamSum(); else if (state.brandDetailKey) closeBrandDetail(); else if (state.storeHpOpen) closeStoreHp(); else if (state.brandVasOpen) closeBrandVas(); else if (state.samIncOpen) closeSamInc(); else if (state.racingKey) closeRacing(); else if (state.brandPivotKey) closeBrandPivot(); else if (state.brandStoreKey) toggleBrandStore(null); else if (state.catTopOpen) closeCatTop(); else if (state.catOpOpen) closeCatOperator(); else if (state.catPivotOpen) closeCatPivot(); else if (state.catDetailKey) toggleCategoryDetail(''); } });
+document.addEventListener('keydown', function(e){ if (e.key==='Escape'){ if (state.motoSchemeOpen) closeMotoScheme(); else if (state.samSchemeOpen) closeSamScheme(); else if (state.samSumOpen) closeSamSum(); else if (state.brandDetailKey) closeBrandDetail(); else if (state.storeHpOpen) closeStoreHp(); else if (state.brandVasOpen) closeBrandVas(); else if (state.samIncOpen) closeSamInc(); else if (state.racingKey) closeRacing(); else if (state.poKey) closePreOrder(); else if (state.brandPivotKey) closeBrandPivot(); else if (state.brandStoreKey) toggleBrandStore(null); else if (state.catTopOpen) closeCatTop(); else if (state.catOpOpen) closeCatOperator(); else if (state.catPivotOpen) closeCatPivot(); else if (state.catDetailKey) toggleCategoryDetail(''); } });
 function setStoreFilter(v){ state.storeFilter = v; scheduleRender(150); }
 // Filter toko GLOBAL: dipanggil saat nama toko diklik di mana pun (kartu Top 10 Toko, tabel
 // Performance Store, dropdown Toko di header, atau dropdown pada kartu Pencapaian per Sales).
@@ -3639,6 +3788,16 @@ function toggleBrandStore(key){ state.brandStoreKey = (state.brandStoreKey===key
 function openBrandPivot(key){ state.brandPivotKey = key; state.brandStoreKey = null; state.brandStoreSel = null; render(); }
 function closeBrandPivot(){ state.brandPivotKey = null; render(); }
 function backToBrandStore(){ const k = state.brandPivotKey; state.brandPivotKey = null; state.brandStoreKey = k; state.brandStoreSel = null; state.brandStoreSub = 'ero'; render(); }
+// ===== Monitoring Pre Order (tombol di popup "Pencapaian <Brand> - by Store") =====
+// Ubah pola nama tipe di bawah bila nama barang di Master Data berbeda (mis. ditambah awalan "PO").
+const PREORDER_DEFS = {
+  OPPO:   {label:'Pre Order Reno 17',          short:'Reno 17',          re:/RENO\s*-?\s*17/i},
+  XIAOMI: {label:'Pre Order Xiaomi 18 Series', short:'Xiaomi 18 Series', re:/(XIAOMI|XM)\s*-?\s*18/i}
+};
+function openPreOrder(bk){ state.poKey = bk; state.poSel = null; state.brandStoreKey = null; state.brandStoreSel = null; render(); }
+function closePreOrder(){ state.poKey = null; state.poSel = null; render(); }
+function backFromPreOrder(){ const k = state.poKey; state.poKey = null; state.poSel = null; state.brandStoreKey = k; state.brandStoreSel = null; state.brandStoreSub = 'ero'; render(); }
+function setPreOrderSel(code){ state.poSel = (state.poSel===code) ? null : code; render(); }
 function toggleBrandPivotEro(){ state.brandPivotShowEro = !state.brandPivotShowEro; render(); }
 function selectBrandStoreRow(code){ state.brandStoreSel = (state.brandStoreSel===code) ? null : code; state.brandStoreSub = 'ero'; render(); }
 function setBrandStoreSub(v){ state.brandStoreSub = (v==='type') ? 'type' : 'ero'; render(); }
@@ -7484,6 +7643,7 @@ function renderBrandStorePopup(d){
     +'<div class="cat-detail-title"><span>Pencapaian '+escapeHtml(brand.label)+' &ndash; by Store</span><span style="display:flex;gap:6px;align-items:center;">'
       +'<span class="x cap-hide" style="border:1px solid var(--border);" onclick="captureCatPopup()" title="Simpan semua data sebagai gambar">📸</span>'
       +'<span class="x cap-hide" style="border:1px solid var(--border);" onclick="openBrandPivot(\''+bk+'\')" title="Tampilkan sebagai tabel pivot Store + ERO">📊 By ERO</span>'
+      +(PREORDER_DEFS[bk] ? '<span class="x cap-hide" style="border:1px solid var(--border);" onclick="openPreOrder(\''+bk+'\')" title="Monitoring penjualan '+escapeHtml(PREORDER_DEFS[bk].label)+' by Store">\uD83D\uDCE6 '+escapeHtml(PREORDER_DEFS[bk].label)+'</span>' : '')
       +(racingBrandKey(bk) ? '<span class="x cap-hide" style="border:1px solid var(--border);" onclick="openBrandRacing(\''+bk+'\')" title="Lihat pencapaian racing '+escapeHtml(brand.label)+' by Store">🏁 Racing</span>' : '')
       +'<span class="x cap-hide" onclick="toggleBrandStore(null)" title="Tutup">✕</span></span></div>'
     +'<h4>🏬 BY STORE</h4>'
@@ -7559,6 +7719,106 @@ function renderBrandPivotPopup(d){
       +'<span class="x cap-hide" onclick="closeBrandPivot()" title="Tutup (Esc)">✕ Tutup</span></span></div>'
     +ctl+table
     +'<div class="cat-note">Qty &amp; Value '+lbl+' per toko dan per ERO (sales / SPG) pada rentang tanggal terpilih; hanya toko yang ada penjualan '+lbl+' yang ditampilkan.</div>'
+  +'</div></div>';
+}
+
+// Popup "📦 Pre Order <produk>" - monitoring penjualan pre order per Store (Qty, Value, kontribusi) + rincian tipe terjual
+// & tanggal per toko saat nama toko diklik. Data: transaksi Device brand terkait yang nama tipenya cocok PREORDER_DEFS[brand].re
+// pada rentang tanggal dashboard yang sedang dipilih. Retur (qty/value minus) ikut dihitung (net).
+function renderPreOrderPopup(d){
+  const bk = state.poKey;
+  if (!bk || !PREORDER_DEFS[bk]) return '';
+  const def = PREORDER_DEFS[bk];
+  const lbl = escapeHtml(def.label);
+  const hasItemName = !!(state.raw && state.raw.ketPoColumn);
+  const byCode = {};
+  (d.stores||[]).forEach(function(s){ byCode[s.site_code]=s; byCode[s.site_desc]=s; });
+  const agg = {}, typeTot = {};
+  let firstD = null, lastD = null;
+  ((state.raw && state.raw.poRows) || []).filter(function(p){
+    return p[2]===bk && p[0]>=state.dateFrom && p[0]<=state.dateTo && (!state.selectedStore || p[1]===state.selectedStore);
+  }).forEach(function(p){
+    const r = [p[0], p[1], 'Device', bk, p[3], p[4]];
+    const tn = String(p[5] || def.short).trim();
+    const s = byCode[r[1]]; if (!s) return;
+    const a = agg[s.site_code] || (agg[s.site_code] = {name:s.site_desc, qty:0, omzet:0, types:{}});
+    a.qty += r[4]; a.omzet += r[5];
+    const t = a.types[tn] || (a.types[tn] = {qty:0, omzet:0, dates:{}});
+    t.qty += r[4]; t.omzet += r[5]; if (r[4]>0) t.dates[r[0]] = (t.dates[r[0]]||0) + r[4];
+    const tt = typeTot[tn] || (typeTot[tn] = {qty:0, omzet:0});
+    tt.qty += r[4]; tt.omzet += r[5];
+    if (r[4]>0){ if (firstD===null || r[0]<firstD) firstD = r[0]; if (lastD===null || r[0]>lastD) lastD = r[0]; }
+  });
+  const proj = isProjectionMode();
+  const fct = d.distinctDays>0 ? d.dim/d.distinctDays : 0;
+  const rows = (d.stores||[]).map(function(s){
+    const a = agg[s.site_code] || {qty:0, omzet:0, types:{}};
+    return {code:s.site_code, name:s.site_desc, qty:a.qty, omzet:a.omzet, types:a.types,
+      estQty: proj ? Math.round(a.qty*fct) : a.qty, estVal: proj ? a.omzet*fct : a.omzet};
+  }).sort(function(x,y){ return String(x.name).localeCompare(String(y.name),'id'); });
+  const entries = rows.filter(function(r){ return r.qty!==0 || r.omzet!==0; });
+  const totQ = entries.reduce(function(x,a){ return x+a.qty; },0), totO = entries.reduce(function(x,a){ return x+a.omzet; },0);
+  const dtxt = function(k){ return Number(k.slice(8,10))+' '+MONTH_ABBR[Number(k.slice(5,7))]; };
+  const sumCards = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px;">'
+    +[['Total Qty', fmt(totQ)+' unit'], ['Total Value', 'Rp '+fmt(totO)], ['Toko Terjual', fmt(entries.length)+' toko'],
+      ['Periode Terjual', firstD ? (firstD===lastD ? dtxt(firstD) : dtxt(firstD)+' – '+dtxt(lastD)) : '-']].map(function(c){
+        return '<div style="border:1px solid var(--border);border-radius:8px;padding:6px 12px;min-width:110px;"><div style="font-size:10.5px;color:var(--muted);">'+c[0]+'</div><div style="font-size:16px;font-weight:800;color:var(--text-strong);">'+c[1]+'</div></div>'; }).join('')+'</div>';
+  function typeTable(map, withDates){
+    const tr = Object.keys(map).map(function(n){ const v = map[n]; return {n:n, qty:v.qty, omzet:v.omzet, dates:v.dates||{}}; }).sort(function(a,b){ return (b.qty-a.qty) || (b.omzet-a.omzet); });
+    if (!tr.length) return '';
+    const tq = tr.reduce(function(x,t){ return x+t.qty; },0), to = tr.reduce(function(x,t){ return x+t.omzet; },0);
+    return '<table><thead><tr><th class="cat-nm">TIPE TERJUAL</th><th>QTY</th><th>VALUE</th>'+(withDates?'<th class="cat-nm">TANGGAL TERJUAL</th>':'')+'</tr></thead><tbody>'
+      + tr.map(function(t){
+          const dd = withDates ? '<td class="cat-nm" style="white-space:normal;">'+(Object.keys(t.dates).filter(function(k){ return t.dates[k]!==0; }).sort().map(function(k){ return dtxt(k)+(Math.abs(t.dates[k])!==1?' (\u00D7'+fmt(Math.abs(t.dates[k]))+')':''); }).join(', ')||'-')+'</td>' : '';
+          return '<tr><td class="cat-nm" style="font-weight:800;color:var(--text-strong);">'+escapeHtml(t.n)+'</td><td>'+fmt(t.qty)+'</td><td>'+fmt(t.omzet)+'</td>'+dd+'</tr>'; }).join('')
+      +'</tbody><tfoot><tr><td class="cat-nm" style="font-weight:800;color:var(--text-strong);">TOTAL</td><td style="font-weight:800;">'+fmt(tq)+'</td><td style="font-weight:800;">'+fmt(to)+'</td>'+(withDates?'<td></td>':'')+'</tr></tfoot></table>';
+  }
+  const cmpLbl = periodCompareLabel();
+  const B = ' style="font-weight:800;"';
+  function poStoreRow(r){
+    const open = state.poSel===r.code;
+    let h = '<tr class="store-row-click'+(open?' store-row-active':'')+'" onclick="setPreOrderSel(\''+String(r.code).replace(/'/g,"\\'")+'\')" title="Klik untuk lihat tipe terjual &amp; tanggal penjualan di toko ini">'
+      +'<td>'+escapeHtml(sapCodeOf(r.name))+'</td><td class="cat-nm" style="font-weight:800;color:var(--text-strong);">'+escapeHtml(r.name)+'</td>'
+      +'<td>'+fmt(r.qty)+'</td><td>'+fmt(r.omzet)+'</td><td>'+fmt(r.estQty)+'</td><td>'+fmt(r.estVal)+'</td></tr>';
+    if (open) h += '<tr class="ero-expand-row"><td colspan="6" style="padding:0 0 8px 0;border-bottom:1px solid var(--border);"><div class="cat-ero-box" style="margin:4px 0 0 10px;padding:6px 10px;border-left:3px solid var(--green);border-top:0;"><h4 style="margin-top:4px;">\uD83D\uDCF1 TIPE TERJUAL &ndash; '+escapeHtml(r.name)+'</h4>'
+      +(typeTable(r.types, true) || '<div class="cat-hint">Belum ada penjualan '+lbl+' di toko ini pada rentang tanggal terpilih.</div>')+'</div></td></tr>';
+    return h;
+  }
+  function poAreaHdr(g, list){
+    const t = {q:0, v:0, eq:0, ev:0};
+    list.forEach(function(r){ t.q += r.qty; t.v += r.omzet; t.eq += r.estQty; t.ev += r.estVal; });
+    return '<tr class="area-hdr"><td></td><td class="cat-nm" style="text-align:left;">'+racingAreaLabel(g)+'</td>'
+      +'<td'+B+'>'+fmt(t.q)+'</td><td'+B+'>'+fmt(t.v)+'</td><td'+B+'>'+fmt(t.eq)+'</td><td'+B+'>'+fmt(t.ev)+'</td></tr>';
+  }
+  let body = '';
+  const areaGrp = racingGroupByArea(rows, function(r){ return r.name; });
+  if (areaGrp){
+    areaGrp.forEach(function(g){
+      const list = g.idx.map(function(i){ return rows[i]; });
+      body += poAreaHdr(g, list);
+      list.forEach(function(r){ body += poStoreRow(r); });
+    });
+  } else {
+    rows.forEach(function(r){ body += poStoreRow(r); });
+  }
+  const totEQ = rows.reduce(function(x,r){ return x+r.estQty; },0), totEV = rows.reduce(function(x,r){ return x+r.estVal; },0);
+  const table = rows.length
+    ? '<div class="achv-table-wrap"><table><thead><tr><th rowspan="2">SAP CODE</th><th rowspan="2" class="cat-nm">STORE NAME</th><th colspan="2">MTD</th><th colspan="2">'+cmpLbl+'</th></tr>'
+      +'<tr><th>QTY</th><th>VALUE</th><th>QTY</th><th>VALUE</th></tr></thead><tbody>'+body
+      +'</tbody><tfoot><tr><td></td><td class="cat-nm" style="font-weight:800;color:var(--text-strong);">TOTAL</td><td'+B+'>'+fmt(totQ)+'</td><td'+B+'>'+fmt(totO)+'</td><td'+B+'>'+fmt(totEQ)+'</td><td'+B+'>'+fmt(totEV)+'</td></tr></tfoot></table></div>'
+      +(hasItemName ? '' : '<div class="cat-hint">Master Data belum punya kolom <b>Ket PO</b>, jadi penjualan pre order belum bisa dikenali.</div>')
+    : '<div class="cat-hint">Belum ada data toko.</div>';
+  return '<div class="cat-overlay" onclick="if(event.target===this)closePreOrder()">'
+    +'<div class="cat-detail">'
+    +'<div class="cat-detail-title"><span>\uD83D\uDCE6 Monitoring '+lbl+' &ndash; by Store</span><span style="display:flex;gap:6px;align-items:center;">'
+      +'<span class="x cap-hide" style="border:1px solid var(--border);" onclick="captureCatPopup()" title="Simpan semua data sebagai gambar" aria-label="Capture">\uD83D\uDCF8</span>'
+      +'<span class="x cap-hide" style="border:1px solid var(--border);" onclick="backFromPreOrder()" title="Kembali ke pencapaian by Store">\u2190</span>'
+      +'<span class="x cap-hide" onclick="closePreOrder()" title="Tutup (Esc)">\u2715 Tutup</span></span></div>'
+    +sumCards
+    +'<h4>\uD83C\uDFEC BY STORE</h4>'+table
+    +(entries.length ? '<h4 style="margin-top:12px;">\uD83D\uDCF1 BY TIPE (SEMUA TOKO)</h4><div class="achv-table-wrap">'+typeTable(typeTot, false)+'</div>' : '')
+    +'<div class="cat-hint x-note" style="margin-top:6px;">\uD83D\uDC46 Klik nama toko untuk melihat tipe terjual &amp; tanggal penjualannya.</div>'
+    +'<div class="cat-note">*Dikelompokkan per TSH/Area (baris oranye = subtotal TSH/Area). Penjualan Device '+escapeHtml(def.short)+' (nama tipe mengandung &quot;'+escapeHtml(def.short)+'&quot;) pada rentang tanggal dashboard yang dipilih; retur ikut dikurangkan. EST = proyeksi sampai akhir bulan (sama seperti slide by Store); tanpa target.</div>'
   +'</div></div>';
 }
 
@@ -9437,7 +9697,7 @@ function renderBrandRow(d){
   const collapsed = !!state.collapsed[key];
   return '<div class="card'+(collapsed?' collapsed':'')+'" style="margin-bottom:10px;">'
     +sectionTitleWithToggle(key, 'PENCAPAIAN BY BRAND', brandRankToggle()+brandViewToggle()+'<button class="slide-download-btn cap-hide" style="width:auto;padding:0 8px;font-size:11px;font-weight:800;" onclick="openBrandVas()" title="Kontribusi brand terhadap produktivitas VAS (Operator, Repair Contract) dan Accessories terpisah, dari nota vs device terjual">🎯 Kontribusi VAS</button>')
-    +collapsibleBody(key, (showRank ? renderBrandRankTable(d) : showTable ? renderBrandStoreTable(d) : '<div class="brand-grid">'+cards+'</div>'+growthCaption(d))+detailHtml+renderBrandStorePopup(d)+renderBrandPivotPopup(d)+renderBrandVasPopup(d))
+    +collapsibleBody(key, (showRank ? renderBrandRankTable(d) : showTable ? renderBrandStoreTable(d) : '<div class="brand-grid">'+cards+'</div>'+growthCaption(d))+detailHtml+renderBrandStorePopup(d)+renderBrandPivotPopup(d)+renderPreOrderPopup(d)+renderBrandVasPopup(d))
   +'</div>';
 }
 
@@ -9967,7 +10227,7 @@ function downloadAllSlides(){
 }
 
 /* ============ STOCK MONITORING ============
-   Sumber: sheet "Stock" di Master_Data_Area_Pak_Aris.xlsx (Plant | Nama Toko | Article | Article Description | Brand Name | Quantity).
+   Sumber: file Stock.xlsx (master data stock terpisah); cadangan: sheet "Stock" di Master_Data_Area_Pak_Aris.xlsx.
    Toko dicocokkan lewat KODE (Plant = Site Code), bukan nama (nama di sheet Stock terpotong 30 huruf).
    DOS (Days of Stock) = stock / rata-rata jual per hari pada periode terpilih (qty bersih, Master Data s/d tanggal transaksi terakhir). */
 const STK_DOS_WIN = 20; // tab DOS Barang: DOS dihitung dari penjualan 20 hari terakhir; stok > 20 hari penjualan = lebih -> Rotasi
@@ -10100,6 +10360,10 @@ function stkInfo(qty, sold, days){
 //    Tanpa pengecualian ini, aksesoris bernama 'CASE IPHONE 15' dianggap Device sehingga brand aksesoris ikut muncul di filter Device.
 const STK_DEV_RX = /\d+\s*\/\s*\d+\s*GB|\b\d{1,2}\s*\/\s*(?:16|32|64|128|256|512|1024)\b|IPHONE|IPAD|SMARTPHONE/i;
 const STK_ACC_RX = /\b(CASE|CASES|CASING|SOFTCASE|HARDCASE|COVER|BUMPER|POUCH|TEMPERED|TEMPER|TG|SCREEN|PROTECTOR|ANTI\s*GORES|GARSKIN|SKIN|CHARGER|ADAPTER|ADAPTOR|CABLE|KABEL|HOLDER|POWER\s*BANK|POWERBANK|EARPHONE|EARBUDS|HEADSET|HEADPHONE|HANDSFREE|TWS|STRAP|LANYARD|BAND|STAND|MOUSE|KEYBOARD|SPEAKER|MAGSAFE|BATTERY|BATERAI|LCD|VOUCHER|PERDANA|STYLUS|SMARTWATCH|WATCH)\b/i;
+/* Tab AGING: Device = barang device DAN brand handphone (aksesoris merek Samsung/Apple dll tidak ikut). Default kategori AGING = Device, tetap bisa difilter. */
+const STK_HP_BRANDS = {APPLE:1,ASUS:1,HONOR:1,HUAWEI:1,INFINIX:1,MOTOROLA:1,NOKIA:1,OPPO:1,REALME:1,SAMSUNG:1,SHARP:1,TECNO:1,VIVO:1,XIAOMI:1,ZTE:1};
+function stkAgHp(S, art, name, brand){ return stkIsDev(S, art, name) && !!STK_HP_BRANDS[String(brand||'').toUpperCase().trim()]; }
+function stkAgCat(c){ return c.agCat===undefined ? 'D' : c.agCat; }
 function stkIsDev(S, art, name){
   if (S.dev && S.dev[art] !== undefined) return !!S.dev[art];
   const n = String(name||'');
@@ -10116,11 +10380,13 @@ function stkData(winOv){
   (raw.stores||[]).forEach(function(s){ if (!state.selectedStore || s.site_desc===state.selectedStore) scope[s.site_desc] = s.area||''; });
   const sold = {}, soldStoreD = {}, soldStoreA = {}, prevSold = {}, soldDev = {};
   const _artName0 = {}, _brands = {};
+  const ccat = c.view==='aging' ? stkAgCat(c) : c.cat; // tab AGING: default Device (handphone), tetap bisa difilter
   S.rows.forEach(function(r){
     _artName0[r[1]] = r[3];
     if (!r[3]) return;
     // Daftar brand mengikuti filter kategori: Device -> hanya brand handphone/tablet, Aksesoris & lain -> hanya brand non-device
-    if (c.cat && (c.cat==='D') !== stkIsDev(S, r[1], r[2])) return;
+    if (c.view==='aging'){ if (ccat && (ccat==='D') !== stkAgHp(S, r[1], r[2], r[3])) return; }
+    else if (ccat && (ccat==='D') !== stkIsDev(S, r[1], r[2])) return;
     _brands[r[3]] = 1;
   });
   if (c.brand && !_brands[c.brand]) c.brand = ''; // brand terpilih tidak ada di kategori ini -> kembali ke Semua brand
@@ -10410,6 +10676,137 @@ function stkSvsBand(qty, sold){ if (!(qty>0)) return sold>0 ? 'Z' : ''; const p 
 function stkSvsBrand(enc){ const c=stk(); c.svsOpen=c.svsOpen||{}; const b=decodeURIComponent(enc); if (c.svsOpen[b]) delete c.svsOpen[b]; else c.svsOpen[b]=true; render(); }
 function stkSvsBy(v){ const c=stk(); c.svsOpen={}; c.svsBy=v; c.store=''; c.sort=null; c.all=false; render(); }
 function stkSvsPick(enc){ const c=stk(); c.svsOpen={}; c.store=decodeURIComponent(enc); c.svsBy='art'; c.sort=null; c.all=false; render(); }
+
+/* ===== Tab AGING: umur barang di stok dari kode batch (YYMMDD + 4 angka urut), semua toko ===== */
+const STK_AGE_B = [['0–30 hr',0,30],['31–60',31,60],['61–90',61,90],['91–180',91,180],['181–365',181,365],['>365',366,1e9]];
+function stkAgeDays(iso){ const a = iso.split('-'); return Date.UTC(+a[0],+a[1]-1,+a[2])/864e5; }
+/* Regulasi Umur Produk di Toko (sticker): warna sticker per bulan batch + jumlah tanda 1/2/3 (tiap 6 bulan belum terjual tanda bertambah). */
+const STK_MON = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+// Sesuai poster Sticker Colors Erajaya: Feb & Agu = merah muda (pink), Mei & Nov = merah, Jun & Des = oranye
+const STK_MON_COL = ['#FACC15','#F0457A','#22C55E','#3B82F6','#DC2626','#F97316','#FACC15','#F0457A','#22C55E','#3B82F6','#DC2626','#F97316'];
+const STK_MON_NM = ['Kuning','Merah Muda','Hijau','Biru','Merah','Oranye','Kuning','Merah Muda','Hijau','Biru','Merah','Oranye'];
+/* Jumlah tanda sticker (berlaku sama untuk SEMUA warna): umur dihitung dalam bulan kalender sejak bulan batch. 1 tanda = 6 bulan pertama (umur 0-5 bln); 2 tanda = umur 6-11 bln belum terjual; 3 tanda = umur 12 bln ke atas belum terjual. Contoh: batch Maret 2026 -> Mar-Agu 2026 = 1, Sep 2026-Feb 2027 = 2, Mar 2027 dst = 3. Fokus jual: lebih dari 1 tanda (2 & 3 tanda). */
+function stkMonthsOld(iso, ref){ return (+ref.slice(0,4)*12 + (+ref.slice(5,7))) - (+iso.slice(0,4)*12 + (+iso.slice(5,7))); }
+function stkGreenCls(iso, ref){ const d = stkMonthsOld(iso, ref); return d>=12 ? 3 : d>=6 ? 2 : 1; }
+function stkDot(col, n){ return '<span style="color:'+col+';font-size:14px;line-height:1;">'+new Array((n||1)+1).join('\u25CF')+'</span>'; }
+function stkSticker(iso, ref){ if (!iso) return '–'; const m = +iso.slice(5,7)-1; if (!(m>=0 && m<12)) return '–'; const n = stkGreenCls(iso, ref); return '<span title="'+n+' tanda '+STK_MON_NM[m]+'">'+stkDot(STK_MON_COL[m], n)+'</span> '+STK_MON_NM[m]+' &times;'+n; }
+function stkAgingMode(v){ const c=stk(); c.agMode=v; c.sort=null; c.all=false; render(); }
+function stkAgeLegend(ref){
+  const mons = function(c){ return STK_MON.filter(function(_,i){ return STK_MON_NM[i]===c; }).map(function(m){ return m.slice(0,3); }).join(' & '); };
+  const names = []; STK_MON_NM.forEach(function(n,i){ if (names.indexOf(n)<0) names.push(n); });
+  const colOf = function(n){ return STK_MON_COL[STK_MON_NM.indexOf(n)]; };
+  const trs = names.map(function(n){
+    const col = colOf(n);
+    return '<tr><td style="text-align:left;white-space:nowrap;font-weight:800;">'+stkDot(col,1)+' '+n+' <span style="font-weight:400;color:var(--muted);font-size:11px;">(batch '+mons(n)+')</span></td>'
+      +'<td style="white-space:nowrap;">'+stkDot(col,1)+' '+n+' 1</td>'
+      +'<td style="white-space:nowrap;">'+stkDot(col,2)+' '+n+' 2</td>'
+      +'<td style="white-space:nowrap;">'+stkDot(col,3)+' '+n+' 3</td></tr>';
+  }).join('');
+  return '<div class="empty-note x-note" style="text-align:left;line-height:1.55;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin:8px 0;">'
+    +'<div style="font-weight:800;margin-bottom:4px;">📋 Regulasi Umur Produk di Toko &middot; Sticker Colors</div>'
+    +'<div style="font-size:11px;color:var(--muted);margin:2px 0 6px;">Warna sticker = bulan batch barang. Penempelan sticker diletakkan di bawah packaging / tertutup.</div>'
+    +'<div class="achv-table-wrap"><table class="store-perf-tbl" style="font-size:11px;"><thead><tr><th class="cat-nm">WARNA</th><th>1 TANDA<br><span style="font-weight:400;">6 bulan pertama</span></th><th>2 TANDA<br><span style="font-weight:400;">belum terjual sampai 12 bulan</span></th><th>3 TANDA<br><span style="font-weight:400;">12 bulan ke atas belum terjual</span></th></tr></thead><tbody>'+trs+'</tbody></table></div>'
+    +'<div style="font-weight:800;margin-top:6px;">Aturan yang sama berlaku untuk semua warna (contoh Hijau):</div>'
+    +'<div>'+stkDot('#22C55E',1)+' <b>Hijau 1</b>: barang masuk sesuai bulan batch, 6 bulan pertama (mis. batch Maret 2026 &rarr; Maret s/d Agustus 2026)</div>'
+    +'<div>'+stkDot('#22C55E',2)+' <b>Hijau 2</b>: belum terjual sampai 12 bulan jadi 2 tanda (batch Maret 2026 &rarr; September 2026 s/d Februari 2027)</div>'
+    +'<div>'+stkDot('#22C55E',3)+' <b>Hijau 3</b>: 12 bulan ke atas belum terjual jadi 3 tanda (batch Maret 2026 &rarr; mulai Maret 2027)</div>'
+    +'<div style="font-size:11px;color:var(--muted);">Dihitung terhadap tanggal stok ('+ref.split('-').reverse().join('-')+').</div>'
+    +'<div style="margin-top:6px;color:var(--red);font-weight:800;">Fokus jual barang dengan lebih dari 1 tanda (2 &amp; 3 tanda) atau tahun yang sudah lama.</div></div>';
+}
+function stkAgingBy(v){ const c=stk(); c.agBy=v; c.agOpen={}; c.sort=null; c.all=false; render(); }
+function stkAgingOpen(enc){ const c=stk(); c.agOpen=c.agOpen||{}; const k=decodeURIComponent(enc); if (c.agOpen[k]) delete c.agOpen[k]; else c.agOpen[k]=1; render(); }
+function stkViewAging(D){
+  const c = stk(), S = D.S, by = c.agBy==='art' ? 'art' : 'store';
+  if (!(S.aging && S.aging.length)) return '<div class="empty-note x-note">Data AGING belum ada: file <b>Stock.xlsx</b> perlu kolom <b>Batch</b> (format YYMMDD + 4 angka urut, mis. 1907030002 = 03-07-2019) dengan satu baris per unit.</div>';
+  const ref = D.S.date || D.end, refN = stkAgeDays(ref);
+  const code2desc = {}; const sc = (state.rawFull && state.rawFull.sapCodes) || {};
+  Object.keys(sc).forEach(function(d){ code2desc[sc[d]] = d; });
+  const info = {}; S.rows.forEach(function(r){ if (!info[r[1]]) info[r[1]] = {name:r[2], brand:r[3]}; });
+  const q = (c.q||'').toLowerCase().split(/\s+/).filter(Boolean);
+  const groups = {}, detail = {}; let hasUnk = false;
+  S.aging.forEach(function(r){
+    const d = code2desc[r[0]]; if (!d || !(d in D.scope)) return;
+    const it = info[r[1]] || {name:r[1], brand:'LAINNYA'};
+    if (c.brand && it.brand!==c.brand) return;
+    { const agc = stkAgCat(c); if (agc && (agc==='D') !== stkAgHp(S, r[1], it.name, it.brand)) return; }
+    if (q.length){ const t = (d+' '+it.name+' '+it.brand).toLowerCase(); if (!q.every(function(w){ return t.indexOf(w)>=0; })) return; }
+    const age = (r[2] && stkAgeDays(r[2])<=refN) ? Math.round(refN - stkAgeDays(r[2])) : null; // batch bertanggal setelah tanggal stok = salah input, dianggap tidak terbaca
+    const key = by==='store' ? d : r[1];
+    const g = groups[key] || (groups[key] = {key:key, label: by==='store' ? d : it.name, sub: by==='store' ? D.scope[d] : it.brand, qty:0, b:[0,0,0,0,0,0], gr:[0,0,0], unk:0, sumAge:0, nAge:0, max:0, n:0});
+    g.qty += r[3]; g.n++;
+    if (age==null){ g.unk += r[3]; hasUnk = true; }
+    else {
+      for (let i=0;i<STK_AGE_B.length;i++){ if (age>=STK_AGE_B[i][1] && age<=STK_AGE_B[i][2]){ g.b[i] += r[3]; break; } }
+      g.sumAge += age*r[3]; g.nAge += r[3]; if (age>g.max) g.max = age;
+      g.gr[stkGreenCls(r[2], ref)-1] += r[3];
+    }
+    (detail[key] || (detail[key] = [])).push({who: by==='store' ? it.name : d, sub: by==='store' ? it.brand : D.scope[d], batch:r[2], age:age, qty:r[3]});
+  });
+  const all = Object.keys(groups).map(function(k){ const g = groups[k]; g.avg = g.nAge ? g.sumAge/g.nAge : null; g.o90 = g.b[3]+g.b[4]+g.b[5]; g.p90 = g.qty ? g.o90/g.qty*100 : 0; g.p3 = g.qty ? (g.gr[1]+g.gr[2])/g.qty*100 : 0; return g; });
+  const gt = {label:function(r){return r.label;}, sub:function(r){return r.sub||'';}, qty:function(r){return r.qty;}, o90:function(r){return r.o90;}, p90:function(r){return r.p90;}, avg:function(r){return r.avg;}, max:function(r){return r.max;}, g1:function(r){return r.gr[0];}, g2:function(r){return r.gr[1];}, g3:function(r){return r.gr[2];}, g23:function(r){return r.gr[1]+r.gr[2];}, p3:function(r){return r.p3;}};
+  STK_AGE_B.forEach(function(b,i){ gt['b'+i] = function(r){ return r.b[i]; }; });
+    const rows = stkSorted(all, 'g23', gt);
+  const grp = by==='store' ? racingGroupByArea(rows, function(r){ return r.key; }) : null; // per Area / TSH seperti slide PERFORMANCE STORE
+  const shown = (grp || c.all) ? rows : rows.slice(0,150);
+  const showSub = !grp; // di tampilan per TSH, area sudah jadi baris header
+  const dmy = function(iso){ return iso ? iso.split('-').reverse().join('-') : '–'; };
+  const ageTxt = function(a){ return a==null ? '–' : (a>=365 ? (Math.round(a/365*10)/10)+' th' : a+' hr'); };
+  const pill = function(p){ return '<span class="sp-pill '+(p>=50?'r':p>=25?'y':'g')+'">'+pf(p)+'%</span>'; };
+  const numCell = function(v, col, strong){ return v ? '<td'+(col||strong?' style="'+(strong?'font-weight:800;':'')+(col?'color:'+col+';':'')+'"':'')+'>'+fmt(v)+'</td>' : '<td style="color:var(--muted);">-</td>'; };
+  const BC = ['','','var(--yellow)','#FB923C','var(--red)','var(--red)'];
+  const sortTh = function(k, label, extra){ const sk = c.sort, on = sk && sk.k===k; return '<th'+(extra||'')+' style="cursor:pointer;user-select:none;" onclick="stkSort(\''+k+'\')" title="Klik untuk urutkan">'+label+(on?(sk.dir<0?' \u25BC':' \u25B2'):' \u2195')+'</th>'; };
+  const nFix = showSub ? 3 : 2;
+  const thead = '<thead><tr>'
+    +sortTh('label', grp?'TSH / STORE':(by==='store'?'STORE':'BARANG'), ' rowspan="2" class="cat-nm" style="min-width:0;"')
+    +(showSub ? sortTh('sub', by==='store'?'AREA':'BRAND', ' rowspan="2" class="cat-nm"') : '')
+    +sortTh('qty','TOTAL STOK',' rowspan="2"')
+    +'<th colspan="3">REGULASI STICKER</th>'+sortTh('avg','RATA² UMUR',' rowspan="2"')+sortTh('max','TERTUA',' rowspan="2"')
+    +'</tr><tr>'
+    +sortTh('g1',stkDot('#94A3B8',1)+' 1 TANDA')+sortTh('g2',stkDot('#94A3B8',2)+' 2 TANDA')+sortTh('g3',stkDot('#94A3B8',3)+' 3 TANDA')
+    +'</tr></thead>';
+  const ncols = nFix + 5;
+  const tailCells = function(g, withSub){
+    const o = g.b[3]+g.b[4]+g.b[5], p90 = g.qty ? o/g.qty*100 : 0, p3 = g.qty ? (g.gr[1]+g.gr[2])/g.qty*100 : 0;
+    const avg = g.avg!=null ? g.avg : (g.nAge ? g.sumAge/g.nAge : null);
+    return (withSub ? '<td class="cat-nm">'+stkEsc(g.sub||'')+'</td>' : '')+'<td style="font-weight:800;">'+fmt(g.qty)+'</td>'
+      +g.gr.map(function(v,i){ return numCell(v, i===2?'var(--red)':(i===1?'#FB923C':''), false); }).join('')+'<td>'+ageTxt(avg==null?null:Math.round(avg))+'</td><td>'+ageTxt(g.nAge?g.max:null)+'</td>';
+  };
+  const open = c.agOpen || {};
+  let body = '';
+  const agBk = function(x){ return STK_AGE_B.map(function(b,i){ return (x.age!=null && x.age>=b[1] && x.age<=b[2]) ? '<td style="font-weight:800;'+(BC[i]?'color:'+BC[i]+';':'')+'">'+fmt(x.qty)+'</td>' : '<td style="color:var(--muted);">-</td>'; }).join(''); };
+  const rowOut = function(g){
+    const enc = encodeURIComponent(g.key).replace(/'/g,'%27'), isOpen = !!open[g.key];
+    body += '<tr class="store-row-click" style="cursor:pointer;" onclick="stkAgingOpen(\''+enc+'\')" title="Klik untuk melihat rincian batch"><td class="cat-nm" style="font-weight:800;color:var(--text-strong);">'+(isOpen?'\u25BE ':'\u25B8 ')+stkEsc(by==='store'?String(g.label).toUpperCase():g.label)+'</td>'+tailCells(g, showSub)+'</tr>';
+    if (isOpen){
+      const det = (detail[g.key]||[]).slice().sort(function(a,b){ return (b.age==null?-1:b.age)-(a.age==null?-1:a.age) || b.qty-a.qty; });
+      const lim = det.slice(0,200);
+      body += '<tr class="store-cat-detail-row"><td colspan="'+ncols+'"><div style="padding:6px 14px 2px;"><table class="store-perf-tbl" style="font-size:11px;"><thead><tr><th class="cat-nm" rowspan="2">'+(by==='store'?'BARANG':'STORE')+'</th><th class="cat-nm" rowspan="2">'+(by==='store'?'BRAND':'AREA')+'</th><th rowspan="2">TGL BATCH</th><th colspan="6">UMUR STOK (UNIT)</th><th rowspan="2">STICKER</th><th rowspan="2">UMUR</th><th rowspan="2">QTY</th></tr><tr>'+STK_AGE_B.map(function(b){ return '<th>'+b[0].toUpperCase()+'</th>'; }).join('')+'</tr></thead><tbody>'
+        +lim.map(function(x){ const ac = x.age==null?'var(--muted)':x.age>180?'var(--red)':x.age>90?'#FB923C':x.age>60?'var(--yellow)':'var(--green)'; return '<tr><td class="cat-nm">'+stkEsc(x.who)+'</td><td class="cat-nm">'+stkEsc(x.sub||'')+'</td><td>'+dmy(x.batch)+'</td>'+agBk(x)+'<td>'+stkSticker(x.batch, ref)+'</td><td style="font-weight:800;color:'+ac+';">'+ageTxt(x.age)+'</td><td>'+fmt(x.qty)+'</td></tr>'; }).join('')
+        +'</tbody></table>'+(det.length>200?'<div class="empty-note x-note">Menampilkan 200 dari '+det.length+' baris batch (tertua dulu).</div>':'')+'</div></td></tr>';
+    }
+  };
+  const T = {qty:0,b:[0,0,0,0,0,0],gr:[0,0,0],unk:0,sumAge:0,nAge:0,max:0};
+  all.forEach(function(g){ T.qty+=g.qty; T.unk+=g.unk; g.b.forEach(function(v,i){ T.b[i]+=v; }); g.gr.forEach(function(v,i){ T.gr[i]+=v; }); T.sumAge+=g.sumAge; T.nAge+=g.nAge; if (g.max>T.max) T.max=g.max; });
+  const o90 = T.b[3]+T.b[4]+T.b[5];
+  if (grp){
+    grp.forEach(function(gp){
+      const list = stkSorted(gp.idx.map(function(i){ return rows[i]; }), 'g23', gt);
+      const S = {qty:0, b:[0,0,0,0,0,0], gr:[0,0,0], sumAge:0, nAge:0, max:0};
+      list.forEach(function(g){ S.qty+=g.qty; g.b.forEach(function(v,i){ S.b[i]+=v; }); g.gr.forEach(function(v,i){ S.gr[i]+=v; }); S.sumAge+=g.sumAge; S.nAge+=g.nAge; if (g.max>S.max) S.max=g.max; });
+      body += '<tr class="area-hdr"><td class="cat-nm">'+racingAreaLabel(gp)+' <span style="font-weight:400;opacity:.8;">('+list.length+' toko)</span></td>'+tailCells(S,false)+'</tr>';
+      list.forEach(rowOut);
+    });
+  } else shown.forEach(rowOut);
+  const foot = '<tfoot><tr><td class="cat-nm">GRAND TOTAL ('+all.length+(by==='store'?' toko':' barang')+')</td>'+tailCells(T,false).replace(/^/, showSub?'<td></td>':'')+'</tr></tfoot>';
+  const mode = function(k,l){ return '<button class="stk-tab'+(by===k?' on':'')+'" onclick="stkAgingBy(\''+k+'\')">'+l+'</button>'; };
+  const kp = function(l,v,col){ return '<div class="stk-kpi"><div class="stk-kl">'+l+'</div><div class="stk-kv"'+(col?' style="color:'+col+'"':'')+'>'+v+'</div></div>'; };
+  return '<div class="stk-kpis">'+kp('Stok &gt;90 hari',fmt(o90)+' unit ('+(T.qty?pf(o90/T.qty*100):'0')+'%)',o90?'var(--red)':null)+kp('Stok &gt;180 hari',fmt(T.b[4]+T.b[5])+' unit',(T.b[4]+T.b[5])?'var(--red)':null)+kp('&gt;1 Tanda (fokus jual)',fmt(T.gr[1]+T.gr[2])+' unit ('+(T.qty?pf((T.gr[1]+T.gr[2])/T.qty*100):'0')+'%)',(T.gr[1]+T.gr[2])?'var(--red)':null)+kp('3 Tanda (&ge;12 bln)',fmt(T.gr[2])+' unit ('+(T.qty?pf(T.gr[2]/T.qty*100):'0')+'%)',T.gr[2]?'var(--red)':null)+kp('Rata² umur',ageTxt(T.nAge?Math.round(T.sumAge/T.nAge):null))+kp('Tertua',ageTxt(T.nAge?T.max:null))+'</div>'
+    +'<div class="stk-bar">'+mode('store','🏬 Per Toko')+mode('art','📦 Per Barang')+'</div>'
+    +stkAgeLegend(ref)
+    +'<div class="achv-table-wrap store-perf stk-age-fit"><table class="store-perf-tbl" style="font-size:11px;">'+thead+'<tbody>'+(body||'<tr><td colspan="'+ncols+'" style="text-align:center;color:var(--muted);">Tidak ada data</td></tr>')+'</tbody>'+foot+'</table></div>'
+    +(grp ? '' : stkMore(rows.length, shown.length))
+    +'<div class="empty-note x-note">💡 Klik baris untuk melihat rincian batch. <b>Umur</b> = tanggal stok ('+dmy(ref)+') &minus; tanggal batch. Kode batch dibaca: 2 angka depan = tahun, 2 berikutnya = bulan, 2 berikutnya = tanggal (mis. 1907030002 = 03-07-2019). Pill % : hijau &lt;25%, kuning 25&ndash;49%, merah &ge;50%. Default menampilkan Device (handphone: Apple, Asus, Honor, Huawei, Infinix, Motorola, Nokia, Oppo, Realme, Samsung, Sharp, Tecno, Vivo, Xiaomi, ZTE); ubah lewat filter kategori. Mengikuti filter brand / toko di atas.'+(hasUnk?' Batch yang tidak bisa dibaca dihitung di Total Stok saja.':'')+'</div>';
+}
 function stkViewSvs(D){
   const c = stk(), band = c.svb||'', cats = c.cats||[], by = c.store ? 'art' : (c.svsBy==='art' ? 'art' : 'store');
   const q = (c.q||'').toLowerCase().split(/\s+/).filter(Boolean);
@@ -10486,9 +10883,10 @@ function renderStockCard(d){
   if (!STOCK_ALLOWED) return '';
   const key = 'stock', c = stk();
   const D = stkData((c.view==='dos'||c.view==='svs') ? STK_DOS_WIN : 0);
-  const tabs = [['store','🏬 Stok per Toko'],['dos','📦 DOS Barang'],['svs','📈 Sales vs Stock'],['cmp','⚖️ Komparasi Toko']].map(function(t){ return '<button class="stk-tab'+(c.view===t[0]?' on':'')+'" onclick="stkSet(\'view\',\''+t[0]+'\')">'+t[1]+'</button>'; }).join('')+(D?stkCatDropdown(D):'');
+  const tabs = [['store','🏬 Stok per Toko'],['dos','📦 DOS Barang'],['svs','📈 Sales vs Stock'],['aging','⏳ AGING'],['cmp','⚖️ Komparasi Toko']].map(function(t){ return '<button class="stk-tab'+(c.view===t[0]?' on':'')+'" onclick="stkSet(\'view\',\''+t[0]+'\')">'+t[1]+'</button>'; }).join('')+(D?stkCatDropdown(D):'');
   let body;
-  if (!D) body = '<div class="empty-note x-note">Sheet <b>Stock</b> belum ada di Master Data. Tambahkan sheet bernama "Stock" (kolom: Plant, Nama Toko, Article, Article Description, Brand Name, Quantity), lalu muat ulang/upload file.</div>';
+  const upBtn = state.locked ? '' : '<button class="stk-tab" onclick="triggerStockUpload()" title="Upload master data stock (Stock.xlsx)">📤 Upload Stock</button>';
+  if (!D) body = '<div class="empty-note x-note">Master data stock belum ada. Upload file <b>Stock.xlsx</b> ke folder/repo yang sama dengan dashboard (kolom: Article, Article Description, Plant, Name 1, Brand Name, Batch, Quantity, SN Fisik)'+(state.locked?'':' atau klik <b>📤 Upload Stock</b>')+', lalu muat ulang.</div>'+(upBtn?'<div class="stk-bar">'+upBtn+'</div>':'');
   else {
     const sum = function(a,k){ return a.reduce(function(x,r){ return x+r[k]; },0); };
     const qD = sum(D.stores,'qD'), qA = sum(D.stores,'qA'), sD = sum(D.stores,'sD'), sA = sum(D.stores,'sA');
@@ -10497,15 +10895,15 @@ function renderStockCard(d){
     const slow = D.arts.filter(function(r){ return stkInfo(r.qty,r.sold,D.days).s==='Slow'; }).length;
     const kp = function(l,v,col){ return '<div class="stk-kpi"><div class="stk-kl">'+l+'</div><div class="stk-kv"'+(col?' style="color:'+col+'"':'')+'>'+v+'</div></div>'; };
     const sel = function(k,opts,v){ return '<select class="stk-in" onchange="stkSet(\''+k+'\',this.value===\'\'?\'\':(isNaN(this.value)?this.value:+this.value))">'+opts.map(function(o){ return '<option value="'+o[0]+'"'+(String(o[0])===String(v)?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select>'; };
-    const ctl = '<div class="stk-bar">'+sel('brand',[['','Semua brand']].concat(D.brands.map(function(b){ return [stkEsc(b), stkEsc(b)]; })),stkEsc(c.brand||''))+sel('cat',[['','Semua kategori'],['D','Device'],['A','Aksesoris & lain']],c.cat)
+    const ctl = '<div class="stk-bar">'+sel('brand',[['',(c.view==='aging'&&stkAgCat(c)==='D')?'Semua brand HP':'Semua brand']].concat(D.brands.map(function(b){ return [stkEsc(b), stkEsc(b)]; })),stkEsc(c.brand||''))+(c.view==='aging' ? sel('agCat',[['','Semua kategori'],['D','Device (handphone)'],['A','Aksesoris & lain']],stkAgCat(c)) : sel('cat',[['','Semua kategori'],['D','Device'],['A','Aksesoris & lain']],c.cat))
       +(c.view==='dos'&&c.st?'<span class="pill" style="border:1px solid var(--green);color:var(--green);">Status: '+stkEsc(c.st==='KH'?'Kritis + Habis':c.st)+' <a href="#" onclick="stkSet(\'st\',\'\');return false;" style="color:var(--red);margin-left:6px;">✕</a></span>':'')
-      +(c.view==='store'?'<input class="stk-in" data-focuskey="stkiq" value="'+stkEsc(c.iq)+'" placeholder="🔎 Cari barang / brand" oninput="stkIn(\'iq\',this)">':'')+(c.view==='svs'?sel('svb',[['','Semua Sales vs Stock'],['Z','Stok 0 (ada penjualan)'],['L','< 50% (stok menumpuk)'],['M','50–99%'],['H','≥ 100% (laku)']],c.svb||''):'')+(c.view==='dos'?stkDsDropdown(D):'')+(c.view!=='cmp'?'<input class="stk-in" data-focuskey="stkq" value="'+stkEsc(c.q)+'" placeholder="Cari '+((c.view==='store'||(c.view==='svs'&&!c.store&&c.svsBy!=='art'))?'toko / area':'barang / brand')+'" oninput="stkIn(\'q\',this)">':'')+'</div>';
+      +(c.view==='store'?'<input class="stk-in" data-focuskey="stkiq" value="'+stkEsc(c.iq)+'" placeholder="🔎 Cari barang / brand" oninput="stkIn(\'iq\',this)">':'')+(c.view==='svs'?sel('svb',[['','Semua Sales vs Stock'],['Z','Stok 0 (ada penjualan)'],['L','< 50% (stok menumpuk)'],['M','50–99%'],['H','≥ 100% (laku)']],c.svb||''):'')+(c.view==='dos'?stkDsDropdown(D):'')+(c.view!=='cmp'?'<input class="stk-in" data-focuskey="stkq" value="'+stkEsc(c.q)+'" placeholder="Cari '+(c.view==='aging'?'toko / barang / brand':((c.view==='store'||(c.view==='svs'&&!c.store&&c.svsBy!=='art'))?'toko / area':'barang / brand'))+'" oninput="stkIn(\'q\',this)">':'')+'</div>';
     const luD = D.S.date || D.end, luDMY = luD ? luD.split('-').reverse().join('-') : '–';
     const luTxt = luDMY + (D.S.date ? ' · ' + D.S.date + (D.S.time ? ' ' + D.S.time : '') : '');
     const luKpi = '<div class="stk-kpi stk-lu"><div class="stk-kl">LAST UPDATE</div><div class="stk-kv">'+luTxt+'</div></div>';
     body = '<div class="stk-kpis">'+luKpi+kp('Total Stok',fmt(qD+qA)+' unit')+kp('Toko / SKU',D.stores.length+' / '+fmt(D.arts.length))+kp('DOS Device',iD.dos==null?'–':pf(iD.dos)+' hr',iD.c)+kp('DOS Aksesoris',iA.dos==null?'–':pf(iA.dos)+' hr',iA.c)+((c.view==='dos'||c.view==='svs') ? kp('Sales vs Stock','<span style="color:'+stkSvs(qD,sD).c+';">Device '+stkSvs(qD,sD).t+'</span>'+(c.view==='svs'?'':' · <span style="color:'+stkSvs(qA,sA).c+';">Aks. '+stkSvs(qA,sA).t+'</span>')+'') : '')+kp('SKU Kritis / Slow','<span onclick="stkKpiStatus(\'KH\')" title="Klik untuk lihat daftar SKU Kritis" style="cursor:pointer;text-decoration:underline dotted;">'+kritis+'</span> / <span onclick="stkKpiStatus(\'Slow\')" title="Klik untuk lihat daftar SKU Slow" style="cursor:pointer;text-decoration:underline dotted;color:var(--blue);">'+slow+'</span>',kritis?'var(--red)':null)+'</div>'
-      +'<div class="stk-bar">'+tabs+'</div>'+ctl+(c.view==='store'?stkViewStore(D):c.view==='dos'?stkViewDos(D):c.view==='svs'?stkViewSvs(D):stkViewCmp(D))
-      +'<div class="empty-note x-note">Stok per '+formatDateLabelShort(D.S.date||D.end)+(D.S.date?'':' (mengikuti transaksi terakhir)')+' · penjualan '+formatDateLabelShort(D.start)+' – '+formatDateLabelShort(D.end)+' ('+D.days+' hari) · DOS = stok ÷ rata-rata jual per hari'+((c.view==='dos'||c.view==='svs')?' · tab DOS Barang / Sales vs Stock dihitung dari penjualan '+STK_DOS_WIN+' hari · <b>Sales vs Stock</b> = Terjual '+STK_DOS_WIN+' hari &divide; Stok sekarang (&ge;100% = penjualan sudah melebihi stok; &lt;100% = stok lebih besar dari penjualan) · <b>Rotasi</b> = toko yang stoknya lebih dari kebutuhan '+STK_DOS_WIN+' hari penjualan (angka = unit kelebihan yang bisa dipindah ke toko lain; barang tak terjual = seluruh stok)':'')+' · ikut filter Area/Channel/Toko di atas.</div>';
+      +'<div class="stk-bar">'+tabs+upBtn+'</div>'+ctl+(c.view==='store'?stkViewStore(D):c.view==='dos'?stkViewDos(D):c.view==='svs'?stkViewSvs(D):c.view==='aging'?stkViewAging(D):stkViewCmp(D))
+      +'<div class="empty-note x-note">Sumber stok: <b>'+stkEsc(D.S.src||'sheet Stock')+'</b> · Stok per '+formatDateLabelShort(D.S.date||D.end)+(D.S.date?'':' (mengikuti transaksi terakhir)')+' · penjualan '+formatDateLabelShort(D.start)+' – '+formatDateLabelShort(D.end)+' ('+D.days+' hari) · DOS = stok ÷ rata-rata jual per hari'+((c.view==='dos'||c.view==='svs')?' · tab DOS Barang / Sales vs Stock dihitung dari penjualan '+STK_DOS_WIN+' hari · <b>Sales vs Stock</b> = Terjual '+STK_DOS_WIN+' hari &divide; Stok sekarang (&ge;100% = penjualan sudah melebihi stok; &lt;100% = stok lebih besar dari penjualan) · <b>Rotasi</b> = toko yang stoknya lebih dari kebutuhan '+STK_DOS_WIN+' hari penjualan (angka = unit kelebihan yang bisa dipindah ke toko lain; barang tak terjual = seluruh stok)':'')+' · ikut filter Area/Channel/Toko di atas.</div>';
   }
   return '<div class="card'+(state.collapsed[key]?' collapsed':'')+'">'+sectionTitleWithToggle(key,'📦 STOCK MONITORING')+collapsibleBody(key, body)+'</div>';
 }
